@@ -1,0 +1,4 @@
+halradar_redact
+Several token patterns (AWS, GitHub, Slack, Stripe, OpenAI, GCP shapes) are modelled on the
+rule set of gitleaks (https://github.com/gitleaks/gitleaks), MIT License,
+Copyright (c) 2019 Zachary Rice. Patterns were re-written, not copied as a file.

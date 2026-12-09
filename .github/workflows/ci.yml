@@ -1,0 +1,55 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install redactor
+        run: python -m pip install -r redactor/requirements.lock.txt
+      - name: Test redactor
+        run: python -m pytest redactor/tests
+        env:
+          PYTHONPATH: redactor/src
+      - name: Install backend
+        run: python -m pip install -r backend/requirements.lock.txt
+      - name: Test backend
+        run: python -m pytest backend/tests
+        env:
+          PYTHONPATH: redactor/src
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pip-audit
+      - run: pip-audit -r redactor/requirements.lock.txt
+      - run: pip-audit -r backend/requirements.lock.txt
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

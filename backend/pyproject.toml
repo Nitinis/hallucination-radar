@@ -1,0 +1,18 @@
+[project]
+name = "halradar-backend"
+version = "0.1.0"
+description = "Hallucination Radar backend (database layer so far)"
+requires-python = ">=3.10"
+# Pinned exactly. Versions checked on PyPI 2026-12-09.
+dependencies = [
+    "SQLAlchemy==2.1.10",
+    "alembic==1.20.1",
+    "psycopg[binary]==3.3.10",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
