@@ -3,14 +3,15 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import (
-    JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text,
+    JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import Base, id_col, in_list, new_id, ts_col, utcnow
 
 VISIBILITY = ("private", "public")
-MODERATION = ("submitted", "under_review", "confirmed", "rejected")
+# Owner-defined states (migration 0002). Replaced submitted/under_review/confirmed/rejected.
+MODERATION = ("PENDING", "POTENTIAL", "VERIFIED", "REJECTED")
 VERDICT = (
     "CONFIRMED_HALLUCINATION", "POTENTIAL_HALLUCINATION",
     "VERIFIED_INFORMATION", "INSUFFICIENT_EVIDENCE",
@@ -46,8 +47,10 @@ class Report(Base):
     id: Mapped[str] = id_col()
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     visibility: Mapped[str] = mapped_column(String(16), default="private")
-    moderation: Mapped[str] = mapped_column(String(16), default="submitted")
-    verdict: Mapped[str] = mapped_column(String(32), default="INSUFFICIENT_EVIDENCE")
+    moderation: Mapped[str] = mapped_column(String(16), default="PENDING")
+    # AI analysis claimed by the submitter. Not human verification: that is `moderation`.
+    ai_verdict: Mapped[str] = mapped_column(String(32), default="INSUFFICIENT_EVIDENCE")
+    ai_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)  # 0..1, AI-estimated, not proof
     claim: Mapped[str] = mapped_column(Text)  # <= 1 KB, enforced by the API layer
     wrong_fact: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     correct_fact: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -59,6 +62,8 @@ class Report(Base):
     summary: Mapped[str] = mapped_column(Text)  # <= 4 KB, enforced by the API layer
     redaction_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     payload_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)  # dedup key, see docs/api.md
+    duplicate_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     meko_memory_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = ts_col(default=utcnow)
     updated_at: Mapped[datetime] = ts_col(default=utcnow, onupdate=utcnow)
@@ -67,14 +72,19 @@ class Report(Base):
     __table_args__ = (
         CheckConstraint(in_list("visibility", VISIBILITY), name="visibility"),
         CheckConstraint(in_list("moderation", MODERATION), name="moderation"),
-        CheckConstraint(in_list("verdict", VERDICT), name="verdict"),
+        CheckConstraint(in_list("ai_verdict", VERDICT), name="verdict"),
         CheckConstraint(
-            "verdict <> 'CONFIRMED_HALLUCINATION' OR moderation = 'confirmed'",
+            "ai_confidence IS NULL OR (ai_confidence >= 0 AND ai_confidence <= 1)",
+            name="ai_confidence_range",
+        ),
+        CheckConstraint(
+            "ai_verdict <> 'CONFIRMED_HALLUCINATION' OR moderation = 'VERIFIED'",
             name="confirmed_needs_moderation",
         ),
         Index("ix_reports_moderation_visibility", "moderation", "visibility"),
         Index("ix_reports_owner_id", "owner_id"),
         Index("ix_reports_library_version", "library", "library_version"),
+        Index("ix_reports_fingerprint", "fingerprint"),
     )
 
 
@@ -116,6 +126,7 @@ class ConsentToken(Base):
     __tablename__ = "consent_tokens"
     id: Mapped[str] = id_col()
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # SHA-256 of the token; token never stored
     payload_hash: Mapped[str] = mapped_column(String(64))
     expires_at: Mapped[datetime] = ts_col()
     used_at: Mapped[Optional[datetime]] = ts_col(nullable=True)

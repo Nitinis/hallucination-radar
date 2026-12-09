@@ -54,3 +54,65 @@ def session(migrated_url):
     with make_session_factory(engine)() as s:
         yield s
     engine.dispose()
+
+
+# ---- API fixtures (SQLite temp DB built by Alembic) ----
+
+class Api:
+    def __init__(self, client, url, app):
+        self.client, self.url, self.app = client, url, app
+
+    def session(self):
+        engine = make_engine(self.url)
+        return make_session_factory(engine)()
+
+    def user(self, handle, moderator=False, disabled=False):
+        """Create a user and one API key (as the CLI would). Returns the key."""
+        from datetime import datetime, timezone
+
+        from app.models import ApiKey, User, generate_api_key, hash_api_key
+        key = generate_api_key()
+        with self.session() as s:
+            u = User(handle=handle, is_moderator=moderator,
+                     disabled_at=datetime.now(timezone.utc) if disabled else None)
+            s.add(u)
+            s.flush()
+            s.add(ApiKey(user_id=u.id, key_hash=hash_api_key(key)))
+            s.commit()
+        return key
+
+    @staticmethod
+    def h(key):
+        return {"Authorization": f"Bearer {key}"}
+
+    def preview(self, key, draft):
+        return self.client.post("/v1/consent/preview", json={"draft": draft}, headers=self.h(key))
+
+    def submit(self, key, draft):
+        """Preview then submit. Returns the submit response."""
+        p = self.preview(key, draft)
+        assert p.status_code == 200, p.text
+        b = p.json()
+        return self.client.post("/v1/reports", headers=self.h(key),
+                                json={"consent_token": b["consent_token"], "payload": b["payload"]})
+
+
+def draft(**kw):
+    d = {"claim": "requests.get_json() returns parsed JSON", "summary": "The assistant used a method that does not exist.",
+         "library": "requests", "language": "python", "library_version": "2.32.0"}
+    d.update(kw)
+    return d
+
+
+@pytest.fixture
+def api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from app.config import Settings
+    from app.main import create_app
+
+    url = f"sqlite:///{(tmp_path / 'api.db').as_posix()}"
+    command.upgrade(alembic_config(url), "head")
+    app = create_app(Settings(database_url=url, preview_rate_per_min=1000, submit_rate_per_min=1000))
+    with TestClient(app) as client:
+        yield Api(client, url, app)

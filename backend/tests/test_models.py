@@ -31,8 +31,8 @@ def test_insert_and_read_every_table(session):
     session.add_all([
         ReportEvidence(report_id=r.id, url="https://docs.example.org/x", domain="docs.example.org",
                        kind="docs", added_by=u.id),
-        ReportTransition(report_id=r.id, from_state="submitted", to_state="under_review", actor_id=u.id),
-        ConsentToken(user_id=u.id, payload_hash="a" * 64, expires_at=utcnow() + timedelta(minutes=10)),
+        ReportTransition(report_id=r.id, from_state="PENDING", to_state="POTENTIAL", actor_id=u.id),
+        ConsentToken(user_id=u.id, token_hash="t" * 64, payload_hash="a" * 64, expires_at=utcnow() + timedelta(minutes=10)),
         MekoSync(report_id=r.id, state="pending"),
         SearchCache(query_hash="b" * 64, result_ids=[r.id, "x"], source="database",
                     expires_at=utcnow() + timedelta(hours=1)),
@@ -44,22 +44,22 @@ def test_insert_and_read_every_table(session):
     assert session.get(User, u.id).is_moderator is False
     assert session.query(ApiKey).one().key_hash == hash_api_key(key)
     got = session.get(Report, r.id)
-    assert (got.visibility, got.moderation, got.verdict) == ("private", "submitted", "INSUFFICIENT_EVIDENCE")
+    assert (got.visibility, got.moderation, got.ai_verdict) == ("private", "PENDING", "INSUFFICIENT_EVIDENCE")
     assert got.created_at is not None
     assert session.query(ReportEvidence).one().kind == "docs"
-    assert session.query(ReportTransition).one().to_state == "under_review"
+    assert session.query(ReportTransition).one().to_state == "POTENTIAL"
     assert session.query(ConsentToken).one().used_at is None
     assert session.query(MekoSync).one().state == "pending"
     assert session.query(SearchCache).one().result_ids == [r.id, "x"]
     assert session.get(UsageCounter, "meko_memory_search").count == 1
 
 
-def test_confirmed_verdict_needs_confirmed_moderation(session):
+def test_confirmed_verdict_needs_verified_moderation(session):
     u = make_user(session)
     with pytest.raises(IntegrityError):
-        make_report(session, u, verdict="CONFIRMED_HALLUCINATION", moderation="submitted")
+        make_report(session, u, ai_verdict="CONFIRMED_HALLUCINATION", moderation="PENDING")
     session.rollback()
-    ok = make_report(session, u, verdict="CONFIRMED_HALLUCINATION", moderation="confirmed")
+    ok = make_report(session, u, ai_verdict="CONFIRMED_HALLUCINATION", moderation="VERIFIED")
     assert ok.id
 
 
@@ -67,6 +67,12 @@ def test_bad_enum_values_rejected(session):
     u = make_user(session)
     with pytest.raises(IntegrityError):
         make_report(session, u, moderation="bogus")
+    session.rollback()
+    with pytest.raises(IntegrityError):
+        make_report(session, u, moderation="submitted")  # Phase 2 value, gone in 0002
+    session.rollback()
+    with pytest.raises(IntegrityError):
+        make_report(session, u, ai_confidence=1.5)
 
 
 def test_evidence_must_be_https(session):

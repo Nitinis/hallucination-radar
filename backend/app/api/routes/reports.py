@@ -1,0 +1,85 @@
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query, Response
+from sqlalchemy.orm import Session
+
+from ...api.deps import get_db
+from ...api.limits import rate_limited
+from ...auth import get_current_user, require_moderator
+from ...models import User
+from ...schemas.reports import (
+    AiVerdict, ModerationRequest, ModerationStatus, ReportOut, ReportPage, SubmitReport, SubmitResult,
+    TransitionOut,
+)
+from ...services import consent, moderation, redaction, reports
+
+router = APIRouter(prefix="/v1/reports", tags=["reports"])
+
+
+@router.post("", response_model=SubmitResult, status_code=201)
+def submit(body: SubmitReport, response: Response, user: User = Depends(rate_limited("submit")),
+           db: Session = Depends(get_db)):
+    """Needs a consent_token from /v1/consent/preview and the same redacted payload."""
+    prepared = redaction.prepare(body.payload)  # redact again before storing
+    consent.consume(db, user, body.consent_token, prepared.payload_hash)
+    report, duplicate = reports.create_or_dedupe(db, user, prepared.draft, prepared.payload_hash, prepared.total)
+    db.commit()
+    if duplicate:
+        response.status_code = 200
+    return SubmitResult(duplicate=duplicate, report=reports.to_out(db, report, user))
+
+
+@router.get("", response_model=ReportPage)
+def list_reports(
+    library: Optional[str] = Query(None, max_length=128),
+    language: Optional[str] = Query(None, max_length=32),
+    version: Optional[str] = Query(None, max_length=64),
+    moderation_status: Optional[ModerationStatus] = None,
+    ai_verdict: Optional[AiVerdict] = None,
+    q: Optional[str] = Query(None, min_length=1, max_length=200),
+    limit: int = Query(reports.DEFAULT_PAGE_SIZE, ge=1, le=reports.MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0, le=100_000),
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    rows, total, limit, offset = reports.search(
+        db, user, library=library, language=language, version=version,
+        moderation_status=moderation_status, ai_verdict=ai_verdict, q=q, limit=limit, offset=offset)
+    return ReportPage(items=[reports.to_out(db, r, user) for r in rows], total=total, limit=limit, offset=offset)
+
+
+@router.get("/mine", response_model=ReportPage)
+def my_reports(limit: int = Query(reports.DEFAULT_PAGE_SIZE, ge=1, le=reports.MAX_PAGE_SIZE),
+               offset: int = Query(0, ge=0, le=100_000),
+               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows, total, limit, offset = reports.search(db, user, mine_only=True, limit=limit, offset=offset)
+    return ReportPage(items=[reports.to_out(db, r, user) for r in rows], total=total, limit=limit, offset=offset)
+
+
+@router.get("/{report_id}", response_model=ReportOut)
+def get_report(report_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return reports.to_out(db, reports.get_visible(db, report_id, user), user)
+
+
+@router.delete("/{report_id}", response_model=ReportOut)
+def withdraw_report(report_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return reports.to_out(db, reports.withdraw(db, report_id, user), user)
+
+
+@router.post("/{report_id}/moderation", response_model=ReportOut)
+def moderate(report_id: str, body: ModerationRequest, moderator: User = Depends(require_moderator),
+             db: Session = Depends(get_db)):
+    body.reason = redaction.scrub_text(body.reason)
+    for ev in body.evidence:
+        if ev.note:
+            ev.note = redaction.scrub_text(ev.note)
+    return reports.to_out(db, moderation.transition(db, report_id, moderator, body), moderator)
+
+
+@router.get("/{report_id}/transitions", response_model=list[TransitionOut])
+def report_transitions(report_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Audit trail. Owner and moderators only; everyone else gets 404."""
+    r = reports.get_visible(db, report_id, user)
+    if r.owner_id != user.id and not user.is_moderator:
+        raise reports.not_found()
+    return [TransitionOut(id=t.id, from_state=t.from_state, to_state=t.to_state, actor_id=t.actor_id,
+                          reason=t.reason, created_at=t.created_at) for t in moderation.history(db, report_id)]

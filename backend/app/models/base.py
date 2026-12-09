@@ -40,3 +40,8 @@ def ts_col(**kw):
 def in_list(column: str, values) -> str:
     """CHECK text: column IN ('a','b'). Values are fixed constants, never user input."""
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+def as_utc(dt: datetime) -> datetime:
+    """SQLite returns naive datetimes; treat them as UTC."""
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)

@@ -9,7 +9,7 @@ A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, mad
 | Part | Status | Where |
 |---|---|---|
 | Redactor (removes secrets from text) | Built (Phase 2) | `redactor/` |
-| Backend (FastAPI) | Built in part (Phase 2); API designed in Phase 3 | `backend/` |
+| Backend (FastAPI) | Core API built (Phase 3, on branch `phase3-backend`); see [docs/api.md](docs/api.md) | `backend/` |
 | Database schema and migrations | Built (Phase 2) | `database/` |
 | Docs | Built (Phase 2) | `docs/` |
 | MCP server | Planned (Phase 5). Not built yet. | `mcp-server/` |

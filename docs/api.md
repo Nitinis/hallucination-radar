@@ -1,12 +1,82 @@
-# API
+# API (Phase 3)
 
-The API is designed in Phase 3. This page has no endpoint list yet. Do not rely on any route until then.
+Real endpoints only. Run: `uvicorn app.main:create_app --factory` (from `backend/`, after `alembic upgrade head`).
+`/docs` and `/openapi.json` are off unless `HALRADAR_ENABLE_DOCS=true`.
 
-Fixed so far:
+## Auth
 
-- Backend: FastAPI.
-- Auth: hand-issued per-user API keys (MVP), sent as a Bearer token.
-- Input models forbid extra fields.
-- Report verdict and moderation state are separate fields.
+`Authorization: Bearer <key>` on every `/v1` route. Keys are hand-issued:
 
-See [architecture.md](architecture.md) and [research/phase1-plan.md](research/phase1-plan.md) (sections 2 and 5).
+```
+python -m app.cli create-user --handle alice [--moderator]
+python -m app.cli issue-key --handle alice [--label laptop]   # prints the key once
+```
+
+Only the SHA-256 of a key is stored. Revoked keys and disabled users get the same 401 as a wrong key. The moderator flag is read from the `users` table only.
+
+## Errors
+
+One shape, no stack traces, SQL or submitted values:
+
+```json
+{"error": {"code": "not_found", "message": "Not found.", "details": []}}
+```
+
+Codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict`/`no_change`/`report_withdrawn` 409, `payload_too_large` 413 (body cap 32 KB, `HALRADAR_MAX_BODY_BYTES`), `validation_error` 422 (`details` has loc/type/msg only), `rate_limited` 429 (with `Retry-After`), `internal_error` 500. Consent failures are 403: `consent_required`, `consent_invalid`, `consent_expired`, `consent_used`, `consent_mismatch`.
+
+## Endpoints
+
+| Method and path | Who | What |
+|---|---|---|
+| `GET /healthz` | anyone | `{"status":"ok"}` |
+| `POST /v1/consent/preview` | user | Redacts a draft, returns the exact payload, `payload_hash`, redaction counts and a `consent_token` |
+| `POST /v1/reports` | user | Stores a report. Needs `consent_token` and the same payload. 201 new, 200 duplicate |
+| `GET /v1/reports` | user | Search. Public reports plus your own |
+| `GET /v1/reports/mine` | user | Your own reports (not withdrawn) |
+| `GET /v1/reports/{id}` | user | One report. Private ones of others: 404 |
+| `DELETE /v1/reports/{id}` | owner | Withdraw (soft delete) |
+| `POST /v1/reports/{id}/moderation` | moderator | Change moderation state |
+| `GET /v1/reports/{id}/transitions` | owner, moderator | Audit trail |
+
+## Consent flow
+
+1. `POST /v1/consent/preview` with `{"draft": {...}}`.
+2. Show `payload` to the user. Ask yes or no.
+3. `POST /v1/reports` with `{"consent_token": "...", "payload": <payload from step 1>}`.
+
+Draft fields (unknown fields are rejected, so no transcript field exists): `claim` (1 KB), `summary` (4 KB, counted in bytes), `wrong_fact`, `correct_fact` (1 KB each), `library`, `language`, `library_version`, `tool_name`, `model_name`, `visibility` (`private` default, or `public`), `ai_verdict`, `ai_confidence` (0 to 1), `evidence` (up to 5 of `{url, kind, note}`; https only, no credentials in the URL).
+
+Every free-text field, including evidence URLs and notes, goes through `halradar_redact`. Caps are checked again after redaction. The response lists redaction counts by type, never values. The token is single use, valid 10 minutes (`HALRADAR_CONSENT_TTL_SECONDS`), bound to the user and `payload_hash`, and stored only as a hash. A payload that differs from the preview is rejected and burns the token. Redaction runs again on submit before anything is stored.
+
+## Two separate judgements
+
+| Field | Meaning | Set by |
+|---|---|---|
+| `moderation_status` | `PENDING` (default), `POTENTIAL`, `VERIFIED`, `REJECTED`. The only human verification. `human_verified` is true only for `VERIFIED` | Moderators |
+| `ai_verdict` + `ai_confidence` | The submitter's AI analysis: `CONFIRMED_HALLUCINATION`, `POTENTIAL_HALLUCINATION`, `VERIFIED_INFORMATION`, `INSUFFICIENT_EVIDENCE`. `ai_confidence_label` is "AI-estimated, not proof" | Submitter |
+
+`CONFIRMED_HALLUCINATION` is refused on submit and allowed only while moderation is `VERIFIED` (also enforced by a database CHECK). A moderator may set it in the same call that moves a report to `VERIFIED`. Leaving `VERIFIED` turns it into `POTENTIAL_HALLUCINATION`.
+
+## Moderation
+
+`POST /v1/reports/{id}/moderation` with `{"status", "reason" (1 to 1000 chars), "evidence": [...], "ai_verdict": optional}`. Any state can move to any other different state. `VERIFIED` needs at least one https evidence link (already on the report or sent in this call). Each change writes a `report_transitions` row with actor and reason (reason is redacted). Non-moderators get 403. Withdrawn reports return 409.
+
+## Deduplication
+
+Fingerprint = SHA-256 of `library | library_version | claim`. Library and version are stripped and lowercased. The claim is NFKC-normalised, casefolded, stripped of punctuation, with whitespace collapsed. A submit whose fingerprint matches a report that is not `REJECTED`, not withdrawn, and visible to the caller (public, or the caller's own) returns that report with `duplicate: true` (HTTP 200) and adds 1 to its `duplicate_count`. No new row is made. Private reports of other users never match, so a submit cannot probe for them. Limit: no unique index, so two identical simultaneous submits can both insert.
+
+## Search
+
+`GET /v1/reports` query: `library`, `language` (case-insensitive exact), `version` (exact), `moderation_status`, `ai_verdict`, `q` (case-insensitive substring over claim, wrong/correct fact, summary, library; `%` and `_` are literal), `limit` (1 to 50, default 20), `offset`. Returns `{items, total, limit, offset}`, newest first. Withdrawn reports are never listed.
+
+## Visibility
+
+Private reports are visible to the owner and moderators. Everyone else gets 404, the same as for a missing id. Public reports are visible to all signed-in users, labelled by `moderation_status` (a `PENDING` public report is an unverified community claim). Withdrawn reports are visible only to the owner and moderators by id. Withdrawal is a soft delete: the row stays and is hidden. Hard erasure is not built yet.
+
+## Rate limits
+
+`POST /v1/consent/preview`: 20 per minute per user. `POST /v1/reports`: 10 per minute per user. Counters live in process memory, so they are per process: several workers each count alone, and a restart resets them. Env: `HALRADAR_PREVIEW_RATE_PER_MIN`, `HALRADAR_SUBMIT_RATE_PER_MIN`.
+
+## Not built yet
+
+Meko search, the MCP server, the frontend, API-key revoke command, anonymous reads.
