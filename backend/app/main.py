@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from .api.routes import consent, health, reports
+from .api.routes import consent, health, keys, reports
 from .config import Settings
 from .db import make_engine, make_session_factory
 from .errors import install_error_handlers
@@ -40,5 +40,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(consent.router)
     app.include_router(reports.router)
+    app.include_router(keys.router)
     logging.getLogger("halradar").addHandler(logging.NullHandler())
     return app

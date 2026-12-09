@@ -6,12 +6,13 @@ from sqlalchemy.orm import Session
 from ...api.deps import get_db
 from ...api.limits import rate_limited
 from ...auth import get_current_user, require_moderator
+from ...errors import ApiError
 from ...models import User
 from ...schemas.reports import (
     AiVerdict, ModerationRequest, ModerationStatus, ReportOut, ReportPage, SubmitReport, SubmitResult,
-    TransitionOut,
+    TransitionOut, parse_https_url,
 )
-from ...services import consent, moderation, redaction, reports
+from ...services import moderation, redaction, reports
 
 router = APIRouter(prefix="/v1/reports", tags=["reports"])
 
@@ -21,9 +22,7 @@ def submit(body: SubmitReport, response: Response, user: User = Depends(rate_lim
            db: Session = Depends(get_db)):
     """Needs a consent_token from /v1/consent/preview and the same redacted payload."""
     prepared = redaction.prepare(body.payload)  # redact again before storing
-    consent.consume(db, user, body.consent_token, prepared.payload_hash)
-    report, duplicate = reports.create_or_dedupe(db, user, prepared.draft, prepared.payload_hash, prepared.total)
-    db.commit()
+    report, duplicate = reports.submit(db, user, body.consent_token, prepared)
     if duplicate:
         response.status_code = 200
     return SubmitResult(duplicate=duplicate, report=reports.to_out(db, report, user))
@@ -70,6 +69,11 @@ def moderate(report_id: str, body: ModerationRequest, moderator: User = Depends(
              db: Session = Depends(get_db)):
     body.reason = redaction.scrub_text(body.reason)
     for ev in body.evidence:
+        ev.url = redaction.scrub_text(ev.url)  # a URL query can carry a token
+        try:
+            parse_https_url(ev.url)
+        except ValueError:
+            raise ApiError(422, "invalid_evidence_url", "Evidence URL must be https and hold no secrets.") from None
         if ev.note:
             ev.note = redaction.scrub_text(ev.note)
     return reports.to_out(db, moderation.transition(db, report_id, moderator, body), moderator)

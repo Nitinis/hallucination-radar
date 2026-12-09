@@ -34,7 +34,9 @@ Codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict`/`no_chan
 | `GET /v1/reports` | user | Search. Public reports plus your own |
 | `GET /v1/reports/mine` | user | Your own reports (not withdrawn) |
 | `GET /v1/reports/{id}` | user | One report. Private ones of others: 404 |
-| `DELETE /v1/reports/{id}` | owner | Withdraw (soft delete) |
+| `DELETE /v1/reports/{id}` | owner | Withdraw: overwrite content in place (see Withdrawal) |
+| `GET /v1/keys` | user | Your keys: id, label, dates. Never the key or its hash |
+| `DELETE /v1/keys/{id}` | user | Revoke one of your own keys. Fails the next request that uses it |
 | `POST /v1/reports/{id}/moderation` | moderator | Change moderation state |
 | `GET /v1/reports/{id}/transitions` | owner, moderator | Audit trail |
 
@@ -63,7 +65,9 @@ Every free-text field, including evidence URLs and notes, goes through `halradar
 
 ## Deduplication
 
-Fingerprint = SHA-256 of `library | library_version | claim`. Library and version are stripped and lowercased. The claim is NFKC-normalised, casefolded, stripped of punctuation, with whitespace collapsed. A submit whose fingerprint matches a report that is not `REJECTED`, not withdrawn, and visible to the caller (public, or the caller's own) returns that report with `duplicate: true` (HTTP 200) and adds 1 to its `duplicate_count`. No new row is made. Private reports of other users never match, so a submit cannot probe for them. Limit: no unique index, so two identical simultaneous submits can both insert.
+Fingerprint = SHA-256 of `library | library_version | claim`. Library and version are stripped and lowercased. The claim is NFKC-normalised, casefolded, stripped of punctuation, with whitespace collapsed. A submit whose fingerprint matches a report that is not `REJECTED`, not withdrawn, and visible to the caller (public, or the caller's own) returns that report with `duplicate: true` (HTTP 200) and adds 1 to its `duplicate_count`. No new row is made. Private reports of other users never match, so a submit cannot probe for them.
+
+The rule is enforced by the database: `reports.dedup_key` is UNIQUE. It holds a hash of the fingerprint plus a scope (one shared scope for public reports, one per owner for private ones) and is NULL for REJECTED or withdrawn reports, so repeats of those are allowed (NULLs never collide, on SQLite and PostgreSQL/YugabyteDB alike). If two identical submits race, the loser's insert fails, its transaction is rolled back and run again, and it comes back as `duplicate: true`. Moving a REJECTED report back to an active state returns 409 `duplicate_active` if another active copy exists. Moderation changes are compare-and-set: a stale write gets 409 `conflict`.
 
 ## Search
 
@@ -71,7 +75,17 @@ Fingerprint = SHA-256 of `library | library_version | claim`. Library and versio
 
 ## Visibility
 
-Private reports are visible to the owner and moderators. Everyone else gets 404, the same as for a missing id. Public reports are visible to all signed-in users, labelled by `moderation_status` (a `PENDING` public report is an unverified community claim). Withdrawn reports are visible only to the owner and moderators by id. Withdrawal is a soft delete: the row stays and is hidden. Hard erasure is not built yet.
+Private reports are visible to the owner and moderators. Everyone else gets 404, the same as for a missing id. Public reports are visible to all signed-in users, labelled by `moderation_status` (a `PENDING` public report is an unverified community claim). Withdrawn reports return 404 to everyone (owner and moderators too), and never appear in lists or search.
+
+## Withdrawal
+
+`DELETE /v1/reports/{id}` is **anonymisation in place**, not row deletion. It overwrites claim and summary with `[withdrawn]`, clears every other text field, the payload hash, fingerprint and dedup key, deletes the evidence rows, clears moderator reasons on the audit rows, and deletes the owner's consent tokens for that payload. The row stays with its id, owner, timestamps, moderation state, AI verdict and counters.
+
+This is **not a claim of complete erasure**. Old values can remain in database backups and replicas, in storage pages the database has not yet reclaimed (SQLite free pages, WAL; YugabyteDB compaction), and in any copy a reader already took while the report was visible. Nothing here deletes those. A hard delete of the row would not change that. If Meko is ever enabled, its copy must be deleted separately (not built).
+
+## API keys
+
+`GET /v1/keys` lists your keys (id, label, created, last used, revoked). `DELETE /v1/keys/{id}` revokes one; auth reads the database on every request, so the next request with that key gets 401. Another user's key id gives 404. Admin side: `python -m app.cli list-keys --handle X`, `revoke-key --key-id ID`, `revoke-key --handle X --all`. `issue-key` prints a key id (to revoke by) and the key once.
 
 ## Rate limits
 
@@ -79,4 +93,4 @@ Private reports are visible to the owner and moderators. Everyone else gets 404,
 
 ## Not built yet
 
-Meko search, the MCP server, the frontend, API-key revoke command, anonymous reads.
+Meko search, the MCP server, the frontend, anonymous reads.

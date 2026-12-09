@@ -1,15 +1,23 @@
 """Moderation workflow: PENDING (default), POTENTIAL, VERIFIED, REJECTED."""
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..models import Report, ReportTransition, User
+from ..models import Report, ReportTransition, User, utcnow
 from ..schemas.reports import ModerationRequest
+from .dedup import dedup_key
 from .reports import add_evidence, evidence_for, not_found
 
 
 def transition(db: Session, report_id: str, moderator: User, req: ModerationRequest) -> Report:
-    """Moderator-only (checked by the route). Writes one report_transitions row."""
+    """Moderator-only (checked by the route). Writes one report_transitions row.
+
+    The state change is a compare-and-set UPDATE (WHERE moderation = <state we read>), so two
+    moderators acting at once cannot both succeed or record a wrong from_state: the loser
+    gets 409. REJECTED clears dedup_key; leaving REJECTED sets it again, which fails with 409
+    if another active report has taken the same key meanwhile.
+    """
     r = db.get(Report, report_id)
     if r is None:
         raise not_found()
@@ -22,15 +30,30 @@ def transition(db: Session, report_id: str, moderator: User, req: ModerationRequ
     if req.ai_verdict == "CONFIRMED_HALLUCINATION" and req.status != "VERIFIED":
         raise ApiError(422, "invalid_ai_verdict", "CONFIRMED_HALLUCINATION is only allowed with VERIFIED.")
 
-    add_evidence(db, r.id, req.evidence, moderator)
-    db.add(ReportTransition(report_id=r.id, from_state=r.moderation, to_state=req.status,
-                            actor_id=moderator.id, reason=req.reason))
+    old = r.moderation
+    values = {
+        "moderation": req.status,
+        "dedup_key": None if req.status == "REJECTED" else dedup_key(r.fingerprint, r.visibility, r.owner_id),
+        "updated_at": utcnow(),
+    }
     if req.ai_verdict is not None:
-        r.ai_verdict = req.ai_verdict
+        values["ai_verdict"] = req.ai_verdict
     elif req.status != "VERIFIED" and r.ai_verdict == "CONFIRMED_HALLUCINATION":
-        r.ai_verdict = "POTENTIAL_HALLUCINATION"  # keeps the DB CHECK true when leaving VERIFIED
-    r.moderation = req.status
+        values["ai_verdict"] = "POTENTIAL_HALLUCINATION"  # keeps the DB CHECK true when leaving VERIFIED
+    try:
+        res = db.execute(update(Report).where(Report.id == r.id, Report.moderation == old,
+                                              Report.withdrawn_at.is_(None)).values(**values))
+    except IntegrityError:
+        db.rollback()
+        raise ApiError(409, "duplicate_active", "Another active report already has the same claim.") from None
+    if res.rowcount != 1:
+        db.rollback()
+        raise ApiError(409, "conflict", "The report changed while you were editing it. Reload and retry.")
+    add_evidence(db, r.id, req.evidence, moderator)
+    db.add(ReportTransition(report_id=r.id, from_state=old, to_state=req.status,
+                            actor_id=moderator.id, reason=req.reason))
     db.commit()
+    db.refresh(r)
     return r
 
 

@@ -63,6 +63,8 @@ class Report(Base):
     redaction_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     payload_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)  # dedup key, see docs/api.md
+    # Unique while the report is active (not REJECTED, not withdrawn); NULL otherwise. See services/dedup.py.
+    dedup_key: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True)
     duplicate_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     meko_memory_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = ts_col(default=utcnow)

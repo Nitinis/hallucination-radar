@@ -109,3 +109,12 @@ def test_ai_fields_are_separate_in_response(api):
     assert "verdict" not in r and "moderation" not in r
     with api.session() as s:
         assert s.scalars(select(ReportEvidence)).first() is None
+
+
+def test_moderator_evidence_url_is_redacted_before_storing(api):
+    a, m, rid = _setup(api)
+    aws = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
+    r = mod(api, m, rid, status="VERIFIED", reason="ok", evidence=[{"url": "https://docs.example.org/x?k=" + aws}])
+    assert r.status_code == 200 and aws not in r.text
+    with api.session() as s:
+        assert aws not in s.scalars(select(ReportEvidence)).one().url

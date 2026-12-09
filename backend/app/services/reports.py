@@ -1,13 +1,17 @@
 """Report create / read / list / withdraw. All visibility rules live here."""
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..models import Report, ReportEvidence, User, utcnow
+from ..models import ConsentToken, Report, ReportEvidence, ReportTransition, User, utcnow
 from ..schemas.reports import (
     DraftReport, EvidenceOut, ReportOut, url_domain,
 )
-from .dedup import fingerprint
+from . import consent
+from .dedup import dedup_key, fingerprint
+
+WITHDRAWN_TEXT = "[withdrawn]"
 
 MAX_PAGE_SIZE = 50
 DEFAULT_PAGE_SIZE = 20
@@ -38,13 +42,15 @@ def to_out(db: Session, r: Report, viewer: User) -> ReportOut:
 
 
 def _can_see(r: Report, viewer: User) -> bool:
+    if r.withdrawn_at is not None:  # withdrawn reports are gone for everyone, owner included
+        return False
     if r.owner_id == viewer.id or viewer.is_moderator:
         return True
-    return r.visibility == "public" and r.withdrawn_at is None
+    return r.visibility == "public"
 
 
 def get_visible(db: Session, report_id: str, viewer: User) -> Report:
-    """Private (or withdrawn) reports of others look exactly like missing ones: 404."""
+    """Private reports of others, and withdrawn reports, look exactly like missing ones: 404."""
     r = db.get(Report, report_id)
     if r is None or not _can_see(r, viewer):
         raise not_found()
@@ -57,25 +63,38 @@ def add_evidence(db: Session, report_id: str, items, actor: User) -> None:
                               note=ev.note, added_by=actor.id))
 
 
+def find_existing(db: Session, user: User, fp: str) -> Report | None:
+    """The active report this user's submit would duplicate: a public one, or their own private one.
+
+    Private reports of others never match, so a submit cannot probe for them.
+    """
+    keys = [dedup_key(fp, "public", user.id), dedup_key(fp, "private", user.id)]
+    return db.scalar(select(Report).where(Report.dedup_key.in_(keys)).order_by(Report.created_at, Report.id).limit(1))
+
+
+def submit(db: Session, user: User, raw_token: str | None, prepared) -> tuple[Report, bool]:
+    """Consume the consent token and store the report, or bump the existing duplicate. Commits.
+
+    Concurrency: reports.dedup_key is UNIQUE. If two identical submits race past find_existing,
+    the loser's INSERT fails; its transaction (token use included) is rolled back and run once
+    more, and now finds the winner's row, so it is reported as a duplicate.
+    """
+    for attempt in (1, 2):
+        try:
+            consent.consume(db, user, raw_token, prepared.payload_hash)
+            report, duplicate = create_or_dedupe(db, user, prepared.draft, prepared.payload_hash, prepared.total)
+            db.commit()
+            return report, duplicate
+        except IntegrityError:
+            db.rollback()
+    raise ApiError(409, "conflict", "The report could not be stored. Try again.")
+
+
 def create_or_dedupe(db: Session, user: User, draft: DraftReport, payload_hash: str,
                      redaction_count: int) -> tuple[Report, bool]:
-    """Return (report, duplicate). Not committed.
-
-    A duplicate is a non-rejected, non-withdrawn report with the same fingerprint that the
-    caller may see (public, or their own). Private reports of others never match, so a
-    submit cannot be used to probe for them.
-
-    shortcut: no unique index on the fingerprint (rejected reports may repeat), so two
-    simultaneous identical submits can both insert. Acceptable for MVP volume.
-    """
+    """Return (report, duplicate). Not committed. May raise IntegrityError (see submit)."""
     fp = fingerprint(draft.library, draft.library_version, draft.claim)
-    existing = db.scalar(
-        select(Report)
-        .where(Report.fingerprint == fp, Report.moderation != "REJECTED", Report.withdrawn_at.is_(None),
-               or_(Report.visibility == "public", Report.owner_id == user.id))
-        .order_by(Report.created_at, Report.id)
-        .limit(1)
-    )
+    existing = find_existing(db, user, fp)
     if existing is not None:
         db.execute(update(Report).where(Report.id == existing.id)
                    .values(duplicate_count=Report.duplicate_count + 1))
@@ -87,7 +106,7 @@ def create_or_dedupe(db: Session, user: User, draft: DraftReport, payload_hash: 
         correct_fact=draft.correct_fact, library=draft.library, language=draft.language,
         library_version=draft.library_version, tool_name=draft.tool_name, model_name=draft.model_name,
         summary=draft.summary, redaction_count=redaction_count, payload_hash=payload_hash,
-        fingerprint=fp, duplicate_count=0,
+        fingerprint=fp, dedup_key=dedup_key(fp, draft.visibility, user.id), duplicate_count=0,
     )
     db.add(r)
     db.flush()
@@ -129,11 +148,28 @@ def search(db: Session, viewer: User, *, mine_only: bool = False, library=None, 
 
 
 def withdraw(db: Session, report_id: str, user: User) -> Report:
-    """Owner only. Others (even moderators) get 404. Soft delete: see docs/api.md."""
+    """Owner only. Others (even moderators) get 404.
+
+    Withdrawal overwrites the content in place (anonymise, not row delete): all text fields,
+    hashes and the dedup key are cleared, evidence rows are deleted, moderator reasons and the
+    owner's matching consent tokens are cleared. The row stays with id, owner, timestamps,
+    states and verdict so the audit trail keeps its shape. This is not proof of erasure:
+    database backups, replicas, WAL/storage pages not yet reclaimed, and any copy a reader
+    already took are outside this code. See docs/api.md.
+    """
     r = db.get(Report, report_id)
     if r is None or r.owner_id != user.id:
         raise not_found()
     if r.withdrawn_at is None:
+        db.execute(delete(ReportEvidence).where(ReportEvidence.report_id == r.id))
+        db.execute(update(ReportTransition).where(ReportTransition.report_id == r.id).values(reason=None))
+        if r.payload_hash:
+            db.execute(delete(ConsentToken).where(ConsentToken.user_id == user.id,
+                                                  ConsentToken.payload_hash == r.payload_hash))
+        r.claim = r.summary = WITHDRAWN_TEXT
+        r.wrong_fact = r.correct_fact = r.library = r.language = r.library_version = None
+        r.tool_name = r.model_name = r.payload_hash = r.fingerprint = r.dedup_key = None
+        r.meko_memory_id = None
         r.withdrawn_at = utcnow()
         db.commit()
     return r
