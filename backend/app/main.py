@@ -3,6 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from .api.routes import consent, health, keys, reports
 from .config import Settings
@@ -37,6 +38,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     }
     install_error_handlers(app)
     app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_body_bytes)
+    if settings.cors_origins:  # off by default; added last so it is the outermost layer
+        app.add_middleware(
+            CORSMiddleware, allow_origins=list(settings.cors_origins), allow_credentials=False,
+            allow_methods=["GET", "POST", "DELETE"], allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["Retry-After"], max_age=600,
+        )
     app.include_router(health.router)
     app.include_router(consent.router)
     app.include_router(reports.router)

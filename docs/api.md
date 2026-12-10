@@ -99,4 +99,8 @@ Write routes (submit, moderation, withdraw, key revoke, consent preview) run as 
 
 ## Not built yet
 
-Meko search, the MCP server, the frontend, anonymous reads.
+Meko search, anonymous reads.
+
+## CORS (for the browser frontend)
+
+Off by default. Set `HALRADAR_CORS_ORIGINS` to a comma list of exact origins (for example `http://localhost:5173`) to let that page call the API from a browser. `*` is refused at startup. Methods GET, POST, DELETE; headers Authorization and Content-Type; no cookies; `Retry-After` is exposed. CORS does not change who may read what: every `/v1` route still needs a key.
