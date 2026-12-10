@@ -37,7 +37,7 @@ Local stdio server `hallucination-radar` (`mcp==2.3.0`). It uses the backend RES
 | `search_reports` | `GET /v1/reports` | Private and REJECTED reports of others are dropped |
 | `get_report_details` | `GET /v1/reports/{id}` | Community text is returned under `untrusted`, capped and cleaned |
 | `preview_report` | `POST /v1/consent/preview` | Returns the redacted payload; the consent token stays inside the server |
-| `submit_report` | `POST /v1/reports` | Sends only the previewed payload and token; asks the user through the client (elicitation) when supported |
+| `submit_report` | `POST /v1/reports` | Sends only the previewed payload and token; asks the user through the client (elicitation) when supported. Without elicitation it sends private reports only (public is refused), or nothing if `HALRADAR_REQUIRE_ELICITATION=1` |
 
 Rules: the moderator state and the AI verdict are separate fields. The MCP key must belong to a non-moderator user. A moderator can set `VERIFIED` only with `ai_verdict` `CONFIRMED_HALLUCINATION` or `VERIFIED_INFORMATION`, and not on their own report. Consent is only as strong as the client: the server cannot prove a human said yes.
 

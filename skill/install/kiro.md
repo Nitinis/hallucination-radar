@@ -8,8 +8,9 @@ Docs checked 2026-12-10: [MCP configuration](https://kiro.dev/docs/mcp/configura
 - Nothing is published to PyPI. Install from your local clone: `py -3.12 -m venv .venv`, `.\.venv\Scripts\Activate.ps1`, `python -m pip install -e redactor`, `python -m pip install -e mcp-server`. Command: `<repo>\.venv\Scripts\halradar-mcp.exe` (fallback: `python.exe` with args `-m halradar_mcp`). macOS/Linux: `<repo>/.venv/bin/halradar-mcp`. More: [README.md](README.md).
 - The API key is issued by hand with `python -m app.cli create-user` and `issue-key` (in `backend/`). It must belong to a **NON-moderator** user.
 - Put the config in the USER-level file. Never commit `.kiro/settings/mcp.json` with the key.
-- Revoke: `python -m app.cli list-keys`, then `python -m app.cli revoke-key --key-id ID`. Remove the key from the config.
+- Revoke: `python -m app.cli list-keys --handle NAME`, then `python -m app.cli revoke-key --key-id ID`. Remove the key from the config.
 - Meko is off.
+- **Never auto-approve `submit_report`.** If your client cannot ask you questions (MCP elicitation), the server cannot check that you said yes: only the client's own approval prompt protects you, and the server then sends private reports only. For the strict mode set `HALRADAR_REQUIRE_ELICITATION=1` in the config `env`: the server then refuses to send unless the client can ask you. Which clients can ask is UNVERIFIED for all four.
 
 ## Step A. Skill
 
@@ -45,6 +46,6 @@ Do not put tools in `autoApprove`: `submit_report` must ask you. Kiro expands `$
 ## Step C. Check
 
 1. Open the Kiro panel and its MCP server list. `hallucination-radar` should show as connected with five tools. UNVERIFIED: exact wording of the status view; the docs describe the file, not that view.
-2. Ask: "Use check_claim on: requests.get has a retry= argument."
+2. Ask: "Use check_claim on: requests.get has a retries= argument."
 
 Notes: in Kiro CLI V2 on Windows, a command that resolves to .exe/.com/.bat/.cmd gets its arguments unchanged. IDE rules are not stated. UNVERIFIED: whether the docs name stdio as a transport; they show `command` entries.

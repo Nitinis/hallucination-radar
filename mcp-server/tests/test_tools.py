@@ -5,6 +5,8 @@ import httpx2
 import pytest
 from mcp.types import ElicitResult
 
+from halradar_mcp.previews import PreviewStore
+
 from tests.conftest import FAKE_KEY, body_of, client_for, err, jresp, page, rep, verified
 
 pytestmark = pytest.mark.anyio
@@ -31,9 +33,10 @@ async def test_lists_exactly_the_five_tools_with_safe_schemas():
     async with client_for(reports_handler()) as c:
         tools = {t.name: t for t in (await c.list_tools()).tools}
     assert set(tools) == TOOLS
-    for name in ("check_claim", "search_reports", "get_report_details", "preview_report"):
+    for name in ("check_claim", "search_reports", "get_report_details"):
         assert tools[name].annotations.read_only_hint is True
-    assert tools["submit_report"].annotations.read_only_hint is False
+    for name in ("preview_report", "submit_report"):  # both leave the machine / create state: never read-only
+        assert tools[name].annotations.read_only_hint is False and tools[name].annotations.destructive_hint is False
     props = set(tools["submit_report"].input_schema["properties"])
     assert props == {"preview_id", "payload_hash", "user_confirmed"}  # no payload, no token
     assert not any("token" in p or "transcript" in p for t in tools.values() for p in t.input_schema["properties"])
@@ -163,18 +166,19 @@ async def test_get_report_details_hides_private_of_others_and_checks_id_locally(
 
 # ---- error mapping ----
 CASES = [
-    (err(401, "unauthorized"), "API key rejected"),
-    (err(403, "consent_used"), "Consent failed (consent_used)"),
-    (err(403, "forbidden"), "Not allowed"),
-    (err(404, "not_found"), "not found"),
-    (err(409, "conflict"), "Conflict"),
-    (err(413, "payload_too_large"), "too large"),
-    (err(422, "validation_error", details=[{"loc": ["query", "limit"], "type": "x", "msg": "m"}]), "validation_error"),
-    (err(429, "rate_limited", headers={"Retry-After": "7"}), "Retry in 7 seconds"),
-    (err(503, "busy"), "Backend busy"),
-    (jresp(500, {"error": {"code": "internal_error"}}), "Backend error"),
-    (httpx2.Response(302, headers={"Location": "https://evil.example/"}), "unreachable"),
-    (httpx2.Response(200, content=b"not json"), "Backend error"),
+    (err(401, "unauthorized"), "API key rejected. Check HALRADAR_API_KEY."),
+    (err(403, "consent_used"), "Consent failed (consent_used). Run preview_report again and ask the user again."),
+    (err(403, "forbidden"), "Not allowed."),
+    (err(404, "not_found"), "Report not found, or not visible to you."),
+    (err(409, "conflict"), "Conflict. Try again."),
+    (err(413, "payload_too_large"), "Request too large."),
+    (err(422, "validation_error", details=[{"loc": ["query", "limit"], "type": "x", "msg": "m"}]),
+     "The backend refused the input (validation_error). fields: limit"),
+    (err(429, "rate_limited", headers={"Retry-After": "7"}), "Rate limited. Retry in 7 seconds."),
+    (err(503, "busy"), "Backend busy. Try again."),
+    (jresp(500, {"error": {"code": "internal_error"}}), "Backend error."),
+    (httpx2.Response(302, headers={"Location": "https://evil.example/"}), "Radar backend unreachable. No result."),
+    (httpx2.Response(200, content=b"not json"), "Backend error."),
 ]
 
 
@@ -182,7 +186,7 @@ CASES = [
 async def test_error_mapping_is_fixed_text_and_hides_key(resp, expect):
     async with client_for(lambda r: resp) as c:
         res = await c.call_tool("search_reports", {})
-    assert res.is_error and expect in text_of(res) and FAKE_KEY not in text_of(res)
+    assert res.is_error and text_of(res) == f"Error executing tool search_reports: {expect}" and FAKE_KEY not in text_of(res)
 
 
 async def test_backend_down_and_missing_key():
@@ -328,13 +332,15 @@ async def test_submit_duplicate_and_error_handling():
     assert res.structured_content["duplicate"] is True and res.structured_content["report_id"] == "old"
     # consent failure burns the preview; a rate limit keeps it
     for resp, kept in ((err(403, "consent_expired"), False), (err(429, "rate_limited", headers={"Retry-After": "3"}), True)):
-        async with client_for(consent_backend(submit_response=resp)) as c:
+        store = PreviewStore()
+        async with client_for(consent_backend(submit_response=resp), store=store) as c:
             pv = await preview(c)
             args = {"preview_id": pv["preview_id"], "payload_hash": pv["payload_hash"], "user_confirmed": True}
             res = await c.call_tool("submit_report", args)
             assert res.is_error
             res2 = await c.call_tool("submit_report", args)
             assert ("Preview not found" not in text_of(res2)) is kept
+            assert (store.get(pv["preview_id"]) is not None) is kept  # checked on the store itself
 
 
 async def test_key_never_appears_in_any_output():

@@ -19,6 +19,14 @@ NO_ELICIT = ("This client cannot ask the user to confirm, and HALRADAR_REQUIRE_E
 REDACT = "The claim could not be redacted safely. Nothing was sent."
 BAD_REGISTRY = "ecosystem and library name are not valid for a registry lookup."
 BAD_CLAIM = "claim must be 1 to 1024 bytes."
+SUBMIT_UNSURE = ("No answer from the backend. The report may or may not have been stored. "
+                 "Check search_reports before sending again.")
+PUBLIC_NEEDS_ASK = ("Public reports need the client to ask the user (elicitation), and this client cannot. "
+                    "Use visibility private, or a client that supports it. Nothing was sent.")
+
+
+def too_big(field: str, cap: int) -> str:
+    return f"{field} must be at most {cap} bytes (not characters)."
 
 
 def fail(message: str) -> ToolError:

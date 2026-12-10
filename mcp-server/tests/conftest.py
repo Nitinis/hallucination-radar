@@ -67,7 +67,7 @@ def make_backend(handler):
 
 
 @asynccontextmanager
-async def client_for(handler, *, registry_handler=None, client_kw=None, **cfg_kw):
+async def client_for(handler, *, registry_handler=None, client_kw=None, store=None, **cfg_kw):
     cfg_kw.setdefault("api_key", FAKE_KEY)
     cfg = Config(**cfg_kw)
     transport, calls = make_backend(handler)
@@ -78,7 +78,8 @@ async def client_for(handler, *, registry_handler=None, client_kw=None, **cfg_kw
             reg_calls.append(request)
             return registry_handler(request)
         reg_transport = httpx2.MockTransport(rw)
-    server = create_server(cfg, backend_transport=transport, registry_transport=reg_transport, retry_sleep=0)
+    server = create_server(cfg, backend_transport=transport, registry_transport=reg_transport, retry_sleep=0,
+                           store=store)
     async with Client(server, **(client_kw or {})) as c:
         c.calls, c.reg_calls = calls, reg_calls
         yield c

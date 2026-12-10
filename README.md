@@ -9,12 +9,13 @@ A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, mad
 | Part | Status | Where |
 |---|---|---|
 | Redactor (removes secrets from text) | Built (Phase 2) | `redactor/` |
-| Backend (FastAPI) | Core API built (Phase 3, on branch `phase3-backend`); see [docs/api.md](docs/api.md) | `backend/` |
+| Backend (FastAPI) | Core API built (Phase 3); moderation rules added in Phase 4; see [docs/api.md](docs/api.md) | `backend/` |
 | Database schema and migrations | Built (Phase 2) | `database/` |
 | Docs | Built (Phase 2) | `docs/` |
-| MCP server | Planned (Phase 5). Not built yet. | `mcp-server/` |
-| Skill (SKILL.md) | Planned (Phase 5). Not built yet. | `skill/` |
-| Client adapters and install script | Planned (Phase 6). Not built yet. | `adapters/`, `skill/install/` |
+| MCP server (stdio, 5 tools) | Built (Phase 4, branch `phase4-mcp`). Tested against a mocked and a real local backend, not in a real client | `mcp-server/` |
+| Skill (SKILL.md) | Written (Phase 4). Not tested in a real client | `skill/` |
+| Client install guides and sample configs | Written (Phase 4), see Client support below | `adapters/`, `skill/install/` |
+| Install script | Planned. Not built yet. | `skill/install/` |
 | Web frontend (React + Vite) | Planned (Phase 7). Not built yet. | `frontend/` |
 
 ## Client support
@@ -28,13 +29,13 @@ A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, mad
 
 Nothing is published to PyPI. The package name is undecided.
 
-## How it will work
+## How it works
 
-Assistant -> MCP server (local, redacts) -> backend -> database. Meko is an optional search layer, off by default (`MEKO_ENABLED=false`). Only the backend holds the Meko key. See [docs/architecture.md](docs/architecture.md).
+Assistant -> MCP server (local; redacts the claim it searches with) -> backend (redacts every report text before it is stored) -> database. The MCP server sends a report draft to the backend as written; the backend redacts it and you see the redacted result before anything is stored. Meko is an optional search layer, off by default (`MEKO_ENABLED=false`). Only the backend holds the Meko key. See [docs/architecture.md](docs/architecture.md).
 
 ## Start here
 
-- [Installation](docs/installation.md) (what exists after Phase 2)
+- [Installation](docs/installation.md) (backend, MCP server, client guides)
 - [Architecture](docs/architecture.md)
 - [Privacy](docs/privacy.md)
 - [Community reports](docs/community-reports.md)

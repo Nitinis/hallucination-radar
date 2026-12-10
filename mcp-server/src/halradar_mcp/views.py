@@ -14,6 +14,18 @@ def visible_to_assistant(rep: dict) -> bool:
     return eligible(rep)
 
 
+MODERATION = ("PENDING", "POTENTIAL", "VERIFIED", "REJECTED")
+VERDICTS = ("CONFIRMED_HALLUCINATION", "POTENTIAL_HALLUCINATION", "VERIFIED_INFORMATION", "INSUFFICIENT_EVIDENCE")
+
+
+def _enum(value, allowed):
+    return value if value in allowed else None
+
+
+def _num(value, lo, hi):
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and lo <= value <= hi else None
+
+
 def item(rep: dict, summary_cap: int | None = None) -> dict:
     from .textutil import clean
 
@@ -24,6 +36,7 @@ def item(rep: dict, summary_cap: int | None = None) -> dict:
         {"url": clean(e.get("url"), 300), "domain": clean(e.get("domain"), SHORT), "kind": clean(e.get("kind"), 20),
          "note": clean(e.get("note"), 140), "source": "community-supplied", "checked": False}
         for e in (rep.get("evidence") or [])[:5]
+        if isinstance(e, dict) and str(e.get("url", "")).startswith("https://")  # re-check at this layer
     ]
     untrusted = {k: clean(rep.get(k), caps.get(k, SHORT)) for k in
                  ("claim", "wrong_fact", "correct_fact", "summary", "library", "language", "library_version",
@@ -31,14 +44,14 @@ def item(rep: dict, summary_cap: int | None = None) -> dict:
     untrusted["evidence"] = evidence
     return {
         "id": clean(rep.get("id"), 64),
-        "moderation_status": rep.get("moderation_status"),
+        "moderation_status": _enum(rep.get("moderation_status"), MODERATION),
         "human_verified": rep.get("moderation_status") == "VERIFIED",
-        "ai_verdict": rep.get("ai_verdict"),
-        "ai_confidence": rep.get("ai_confidence"),
+        "ai_verdict": _enum(rep.get("ai_verdict"), VERDICTS),
+        "ai_confidence": _num(rep.get("ai_confidence"), 0, 1),
         "ai_confidence_label": AI_LABEL,
-        "visibility": rep.get("visibility"),
+        "visibility": _enum(rep.get("visibility"), ("private", "public")),
         "is_mine": bool(rep.get("is_mine")),
-        "duplicate_count": rep.get("duplicate_count", 0),
-        "created_at": rep.get("created_at"),
+        "duplicate_count": int(rep["duplicate_count"]) if isinstance(rep.get("duplicate_count"), int) else 0,
+        "created_at": clean(rep.get("created_at"), 40),
         "untrusted": untrusted,
     }

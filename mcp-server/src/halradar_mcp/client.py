@@ -71,7 +71,7 @@ class BackendClient:
                 resp = await self._http.request(method, path, params=params, json=json, headers=headers)
             except httpx2.HTTPError:
                 raise E.fail(E.DOWN) from None
-            if resp.status_code == 503 and attempt == 0:
+            if resp.status_code == 503 and attempt == 0 and method == "GET":  # never repeat a POST: tokens are single use
                 try:
                     wait = min(float(resp.headers.get("retry-after", "1")), 2.0)
                 except ValueError:

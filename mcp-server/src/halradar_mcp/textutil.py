@@ -24,7 +24,7 @@ def clean(value, cap: int):
     for ch in str(value):
         if ch in "\n\r\t":
             out.append(" ")
-        elif unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp"):
+        elif unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"):
             out.append(ch)
     s = "".join(out).strip()
     return s if len(s) <= cap else s[: cap - 1] + "\u2026"

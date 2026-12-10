@@ -112,7 +112,7 @@ Steps, in order:
 6. Only after an explicit "yes" in this conversation, call `submit_report` with `preview_id`, `payload_hash` and `user_confirmed=true`. The client or server may also ask the user to confirm. That is expected.
 7. Each preview can be sent once and expires after about 10 minutes. If submit fails with a consent or expiry message, run `preview_report` again and ask again. Never reuse an old yes for a new or changed draft.
 
-Never submit automatically. Never set `user_confirmed=true` unless the user said yes to the payload you showed. If the user says no, drop the draft and send nothing. If redaction withheld the claim, do not try to get around it.
+Never submit automatically. Never set `user_confirmed=true` unless the user said yes to the payload you showed. The server cannot check this: when the client cannot ask the user a question, only your honesty and the client's approval prompt stand between a prompt-injected model and a send. So you must ask first, every time, and a public report is refused by the server in that case (use private). If the user says no, drop the draft and send nothing. If redaction withheld the claim, do not try to get around it.
 
 After submit, tell the user it is stored as an unverified community report (`PENDING`) and that a moderator decides. It is not a confirmed hallucination.
 

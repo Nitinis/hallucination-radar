@@ -176,6 +176,47 @@ async def test_get_report_details_and_status_fields(world):
     assert AWS not in str(r) and r["untrusted"]["evidence"][0]["checked"] is False
 
 
+async def test_other_secret_kinds_are_redacted_in_every_field_by_the_real_backend(world):
+    gh = "ghp_" + "Z" * 36
+    pw = "pass" + "word=hunter2hunter2"
+    async with mcp_client(world, "alice") as c:
+        res = await c.call_tool("preview_report", {
+            "claim": f"deploy uses {gh} now", "summary": f"config has {pw} inside", "wrong_fact": gh, "correct_fact": pw,
+            "library": "fooredact", "evidence": [{"url": "https://docs.example.org/a?token=" + gh, "note": "see " + pw}]})
+    assert not res.is_error, res
+    blob = str(res.structured_content["payload"])
+    assert gh not in blob and "hunter2hunter2" not in blob and res.structured_content["redactions"]["total"] >= 5
+
+
+async def test_withdrawn_report_is_gone_for_everyone_through_the_mcp_server(world):
+    _, res = await report(world, "alice", "withdraw me claim about zzlib", visibility="public", library="zzlib")
+    rid = res["report_id"]
+    with httpx2.Client(base_url=world["url"]) as h:
+        assert h.delete(f"/v1/reports/{rid}", headers={"Authorization": "Bearer " + world["keys"]["alice"]}).status_code == 200
+    for who in ("alice", "bob", "mod2"):
+        async with mcp_client(world, who) as c:
+            got = await c.call_tool("get_report_details", {"report_id": rid})
+            found = (await c.call_tool("search_reports", {"library": "zzlib"})).structured_content
+            chk = (await c.call_tool("check_claim", {"claim": "withdraw me claim about zzlib", "library": "zzlib"})).structured_content
+        assert got.is_error and "not found, or not visible" in got.content[0].text
+        assert found["items"] == [] and chk["matches"] == []
+
+
+async def test_rejected_report_is_hidden_from_others_and_never_counts(world):
+    _, res = await report(world, "alice", "rejected claim about yylib", visibility="public", library="yylib",
+                          ai_verdict="POTENTIAL_HALLUCINATION")
+    rid = res["report_id"]
+    r = moderate(world, "mod2", rid, status="REJECTED", reason="spam")
+    assert r.status_code == 200
+    async with mcp_client(world, "bob") as c:
+        got = await c.call_tool("get_report_details", {"report_id": rid})
+        chk = (await c.call_tool("check_claim", {"claim": "rejected claim about yylib", "library": "yylib"})).structured_content
+    assert got.is_error and chk["status"] == "INSUFFICIENT_EVIDENCE" and chk["matches"] == []
+    async with mcp_client(world, "mod2") as c:  # the backend lets a moderator key read it; the MCP layer must not show it
+        got = await c.call_tool("get_report_details", {"report_id": rid})
+    assert got.is_error
+
+
 async def test_revoked_key_is_mapped_to_401_message(world):
     r = _run(["-m", "app.cli", "revoke-key", "--key-id", world["key_ids"]["agent"]], world["env"])
     assert r.returncode == 0, r.stdout + r.stderr
