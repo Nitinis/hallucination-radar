@@ -48,4 +48,11 @@ Do not put tools in `autoApprove`: `submit_report` must ask you. Kiro expands `$
 1. Open the Kiro panel and its MCP server list. `hallucination-radar` should show as connected with five tools. UNVERIFIED: exact wording of the status view; the docs describe the file, not that view.
 2. Ask: "Use check_claim on: requests.get has a retries= argument."
 
+## Known limitation (Phase 4): `submit_report` is declined in Kiro IDE
+Seen in Kiro IDE on Windows, 2026-12-10, with a workspace-level config and a local backend. `check_claim`, `search_reports` and `preview_report` worked. `submit_report` failed three times, every time with `The user did not confirm. Nothing was sent.` Nothing was stored.
+- Kiro tells the server that it supports elicitation, so the server sends its "Send this report to Hallucination Radar?" question. The answer comes back as declined or dismissed, never as accepted. This happened after the user had said yes in chat and the assistant had passed `user_confirmed=true`.
+- `HALRADAR_REQUIRE_ELICITATION=0` does not help. That setting only applies when the client cannot ask. Here the client can ask and the answer is a decline, so the server refuses before it reads the setting.
+- This is intended behavior: a declined question must never send. The consent logic in `mcp-server/src/halradar_mcp/server.py` stays as it is. Do not work around it by skipping the question.
+- UNVERIFIED: whether Kiro shows the question at all, or declines it automatically. Also UNVERIFIED: whether a Kiro setting or a later Kiro version changes this. Until that is known, you cannot submit reports from Kiro IDE. Reading tools work.
+
 Notes: in Kiro CLI V2 on Windows, a command that resolves to .exe/.com/.bat/.cmd gets its arguments unchanged. IDE rules are not stated. UNVERIFIED: whether the docs name stdio as a transport; they show `command` entries.
