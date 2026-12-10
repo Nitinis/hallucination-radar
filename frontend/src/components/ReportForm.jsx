@@ -40,8 +40,10 @@ export default function ReportForm({ onDone }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const draftVersion = useRef(0); // bumped on every edit; a preview for an older draft is ignored
 
   function dropPreview() {
+    draftVersion.current += 1;
     setPreview(null);
     setAgree(false);
   }
@@ -50,6 +52,12 @@ export default function ReportForm({ onDone }) {
   useEffect(() => {
     if (!preview) return undefined;
     const ms = new Date(preview.expires_at).getTime() - Date.now();
+    if (Number.isNaN(ms)) {
+      // No usable expiry: do not keep a token we cannot time out.
+      dropPreview();
+      setError("The backend sent no valid expiry time for the consent token. Nothing was sent. Preview again.");
+      return undefined;
+    }
     const t = setTimeout(() => {
       dropPreview();
       setError("The consent token expired. Nothing was sent. Preview again.");
@@ -73,11 +81,20 @@ export default function ReportForm({ onDone }) {
     setBusy(true);
     setError("");
     setResult(null);
+    if (!f.claim.trim() || !f.summary.trim()) {
+      inFlight.current = false;
+      setBusy(false);
+      setError("Claim and summary must not be empty.");
+      return;
+    }
     dropPreview();
+    const version = draftVersion.current;
     try {
-      setPreview(await previewConsent(buildDraft(f, evidence)));
+      const p = await previewConsent(buildDraft(f, evidence));
+      if (version === draftVersion.current) setPreview(p);
+      // else: the draft changed while waiting; the token is never shown or kept
     } catch (err) {
-      setError(describeError(err, "preview"));
+      if (version === draftVersion.current) setError(describeError(err, "preview"));
     } finally {
       inFlight.current = false;
       setBusy(false);

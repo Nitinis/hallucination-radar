@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { searchReports, myReports, describeError } from "../api.js";
 import { ReportCard } from "./Report.jsx";
 
@@ -12,8 +12,10 @@ export default function Search({ mine = false, onOpen }) {
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const applied = useRef(f); // filters of the search that made the current page
 
-  async function run(off, filters = f) {
+  async function run(off, filters = applied.current) {
+    applied.current = filters;
     setBusy(true);
     setError("");
     try {
@@ -38,7 +40,7 @@ export default function Search({ mine = false, onOpen }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          run(0);
+          run(0, f);
         }}
       >
         {!mine && (

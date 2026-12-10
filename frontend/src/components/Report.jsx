@@ -47,7 +47,7 @@ export function Evidence({ items }) {
             [{e.kind}]{" "}
             {href ? (
               <a href={href} target="_blank" rel="noopener noreferrer">
-                {e.domain || href}
+                {new URL(href).hostname}
               </a>
             ) : (
               <span>{e.url} (not a safe https link)</span>

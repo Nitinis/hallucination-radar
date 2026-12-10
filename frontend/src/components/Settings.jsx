@@ -1,8 +1,7 @@
 import { useState } from "react";
 import { useSession } from "../useSession.js";
-import { setSession, clearKey, urlWarning } from "../session.js";
-import { health } from "../api.js";
-import { describeError } from "../api.js";
+import { setSession, clearKey, urlWarning, normalizeBaseUrl } from "../session.js";
+import { health, describeError } from "../api.js";
 
 export default function Settings() {
   const s = useSession();
@@ -14,11 +13,21 @@ export default function Settings() {
 
   function save(e) {
     e.preventDefault();
+    const n = normalizeBaseUrl(baseUrl);
+    if (!n.url) {
+      setMsg(n.error);
+      return;
+    }
+    setBaseUrl(n.url);
     setSession({ baseUrl, apiKey, remember });
     setMsg("Saved in memory" + (remember ? " and in this tab's session storage." : "."));
   }
 
   async function test() {
+    if (!normalizeBaseUrl(baseUrl).url) {
+      setMsg(warn);
+      return;
+    }
     setSession({ baseUrl, apiKey, remember });
     try {
       await health();

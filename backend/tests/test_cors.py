@@ -47,4 +47,8 @@ def test_wildcard_origin_is_refused():
         parse_cors_origins("*")
     with pytest.raises(ValueError):
         parse_cors_origins("http://a.example, https://*.example")
+    for bad in ("null", "localhost:5173", "http://a.example/app", "http://a.example?x=1", "ftp://a.example",
+                "http://u:p@a.example", "http://a.example:99999", "app"):
+        with pytest.raises(ValueError):
+            parse_cors_origins(bad)
     assert parse_cors_origins(" http://a.example/ ,https://b.example") == ("http://a.example", "https://b.example")

@@ -1,4 +1,4 @@
-import { getSession } from "./session.js";
+import { getSession, isSafeForKey, normalizeBaseUrl } from "./session.js";
 
 export class ApiFailure extends Error {
   constructor({ status = 0, code = "", message = "", details = [], retryAfter = null, network = false }) {
@@ -25,10 +25,13 @@ function buildUrl(path, query) {
 
 // One wrapper. The key goes only in the Authorization header.
 export async function request(path, { method = "GET", body, query, auth = true } = {}) {
-  const { apiKey } = getSession();
+  const { apiKey, baseUrl } = getSession();
+  if (!normalizeBaseUrl(baseUrl).url) throw new ApiFailure({ code: "bad_url" });
   const headers = { Accept: "application/json" };
   if (auth) {
     if (!apiKey) throw new ApiFailure({ status: 401, code: "no_key" });
+    // The key is never attached to plain http, except to this computer.
+    if (!isSafeForKey(baseUrl)) throw new ApiFailure({ code: "unsafe_url" });
     headers.Authorization = `Bearer ${apiKey}`;
   }
   if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -79,6 +82,8 @@ export function describeError(err, ctx = "list") {
   if (err.network) return "Cannot reach the backend. Check the URL in Settings, that it is running, and CORS.";
   const s = err.status;
   const c = err.code;
+  if (c === "bad_url") return "The backend URL in Settings is not valid.";
+  if (c === "unsafe_url") return "The key was not sent: the backend URL is plain http on another computer. Use https.";
   if (c === "no_key") return "Add your API key in Settings first.";
   if (s === 401) return "The backend did not accept your API key. Check it in Settings.";
   if (s === 403 && c.startsWith("consent_")) {

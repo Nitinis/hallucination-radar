@@ -1,6 +1,6 @@
 # Installation
 
-Parts that exist: redactor, backend, database migrations, MCP server, skill and client install guides. The frontend is not built yet. Nothing is published to PyPI. Install from a local clone. Windows PowerShell commands, Python 3.12.
+Parts that exist: redactor, backend, database migrations, MCP server, skill and client install guides, and a web frontend (local use). Nothing is published to PyPI. Install from a local clone. Windows PowerShell commands, Python 3.12.
 
 ## 1. Get the code
 
@@ -69,7 +69,34 @@ The MCP server was installed in step 2. Client command: `<repo>\.venv\Scripts\ha
 | `HALRADAR_REGISTRY_CHECK` | no | `0` | `1` sends package names to pypi.org or registry.npmjs.org |
 | `HALRADAR_REQUIRE_ELICITATION` | no | `0` | `1` makes `submit_report` refuse to send unless the client can ask you a question |
 
-## 7. Run the tests
+## 7. Run the web frontend (optional)
+
+Needs Node.js 24 and npm (jsdom 31 asks for 24.15 or newer; an older 24.x only warns). The page runs in your browser and calls the backend directly, so the backend must allow the page's origin. CORS is off by default.
+
+**Terminal A, backend with CORS.** In `backend/`, venv active, set the variable first, then start as in step 4 (PowerShell):
+
+```
+$env:HALRADAR_CORS_ORIGINS = "http://localhost:5173"
+python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+bash: `HALRADAR_CORS_ORIGINS=http://localhost:5173 python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000`.
+
+The origin must match the address bar exactly: `http://localhost:5173` and `http://127.0.0.1:5173` are different origins. Several origins: comma separated, no path, no `*`.
+
+**Terminal B, frontend.** From the repo root (PowerShell):
+
+```
+cd frontend
+npm ci
+npm run dev
+```
+
+Open `http://localhost:5173`, go to Settings, type `http://127.0.0.1:8000` and the key from step 5, and press Save. The key stays in page memory only. Pages and details: [frontend/README.md](../frontend/README.md).
+
+The page's Content-Security-Policy allows connections to itself, `http://127.0.0.1:8000` and `http://localhost:8000`. For another backend, set `VITE_HALRADAR_API_URL` to its origin and build again (see the frontend README).
+
+## 8. Run the tests
 
 One at a time, from the repo root with the venv active:
 
@@ -80,6 +107,8 @@ cd mcp-server
 python -m pytest tests --ignore=tests/integration
 python -m pytest tests/integration -rs
 ```
+
+Frontend tests are separate and need Node: `cd frontend`, `npm ci`, `npm test`, `npm run build`.
 
 The integration tests start a real backend on 127.0.0.1 with a temporary SQLite file. They are skipped, with a reason, if it cannot start.
 

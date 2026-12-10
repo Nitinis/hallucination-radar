@@ -31,7 +31,8 @@ function emit() {
 }
 
 export function setSession({ baseUrl, apiKey, remember }) {
-  state = { baseUrl: baseUrl.trim().replace(/\/+$/, ""), apiKey: apiKey.trim(), remember: !!remember };
+  const checked = normalizeBaseUrl(baseUrl);
+  state = { baseUrl: checked.url || baseUrl.trim(), apiKey: apiKey.trim(), remember: !!remember };
   try {
     if (state.remember && state.apiKey) sessionStorage.setItem(KEY_SLOT, state.apiKey);
     else sessionStorage.removeItem(KEY_SLOT);
@@ -47,19 +48,41 @@ export function clearKey() {
 
 export function resetSession() {
   state = { baseUrl: DEFAULT_URL, apiKey: "", remember: false };
+  try {
+    sessionStorage.removeItem(KEY_SLOT);
+  } catch {
+    /* ignore */
+  }
   emit();
 }
 
-// A key sent over plain http to a non-local host can be read on the network.
-export function urlWarning(url) {
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+
+// Accepts only http(s) URLs without credentials, query or hash. Returns { url } or { error }.
+export function normalizeBaseUrl(raw) {
   let u;
   try {
-    u = new URL(url);
+    u = new URL(String(raw).trim());
   } catch {
-    return "This is not a valid URL.";
+    return { error: "This is not a valid URL." };
   }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return "Use an http or https URL.";
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-  if (u.protocol === "http:" && !local) return "This URL is not https. Your API key would travel unencrypted.";
+  if (u.protocol !== "http:" && u.protocol !== "https:") return { error: "Use an http or https URL." };
+  if (u.username || u.password) return { error: "The URL must not contain a user name or password." };
+  if (u.search || u.hash) return { error: "The URL must not contain a query or a hash." };
+  return { url: (u.origin + u.pathname).replace(/\/+$/, "") };
+}
+
+// The key may only travel over https, or over http to this computer.
+export function isSafeForKey(url) {
+  const n = normalizeBaseUrl(url);
+  if (!n.url) return false;
+  const u = new URL(n.url);
+  return u.protocol === "https:" || LOOPBACK.includes(u.hostname);
+}
+
+export function urlWarning(url) {
+  const n = normalizeBaseUrl(url);
+  if (n.error) return n.error;
+  if (!isSafeForKey(n.url)) return "This URL is not https. The key will not be sent to it.";
   return "";
 }

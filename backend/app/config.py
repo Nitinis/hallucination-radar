@@ -1,6 +1,7 @@
 """Settings read from the environment. No secrets have defaults."""
 import os
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 DEFAULT_DATABASE_URL = "sqlite:///./halradar-dev.db"
 
@@ -45,4 +46,13 @@ def parse_cors_origins(raw: str) -> tuple[str, ...]:
     out = tuple(o.strip().rstrip("/") for o in raw.split(",") if o.strip())
     if any("*" in o for o in out):
         raise ValueError("HALRADAR_CORS_ORIGINS must list exact origins, not '*'")
+    for o in out:
+        try:
+            u = urlsplit(o)
+            u.port  # raises ValueError on a bad port
+        except ValueError:
+            raise ValueError(f"HALRADAR_CORS_ORIGINS has an invalid origin: {o!r}") from None
+        if (u.scheme not in ("http", "https") or not u.hostname or u.path or u.query or u.fragment
+                or u.username or u.password):
+            raise ValueError(f"HALRADAR_CORS_ORIGINS entries must look like https://host[:port]: {o!r}")
     return out

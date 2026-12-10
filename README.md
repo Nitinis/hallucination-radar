@@ -16,7 +16,7 @@ A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, mad
 | Skill (SKILL.md) | Written (Phase 4). Not tested in a real client | `skill/` |
 | Client install guides and sample configs | Written (Phase 4), see Client support below | `adapters/`, `skill/install/` |
 | Install script | Planned. Not built yet. | `skill/install/` |
-| Web frontend (React + Vite) | Planned (Phase 7). Not built yet. | `frontend/` |
+| Web frontend (React + Vite) | Built (Phase 5), local only. Look up, search, detail and consented report flow. See `frontend/README.md`. | `frontend/` |
 
 ## Client support
 
