@@ -11,6 +11,9 @@ from .reports import add_evidence, evidence_for, not_found
 from .retry import run_write
 
 
+VERIFIED_VERDICTS = ("CONFIRMED_HALLUCINATION", "VERIFIED_INFORMATION")
+
+
 def transition(db: Session, report_id: str, moderator: User, req: ModerationRequest) -> Report:
     """Run `_transition` and retry the whole transaction on a 40001/40P01 database error."""
     return run_write(db, lambda: _transition(db, report_id, moderator, req))
@@ -31,6 +34,12 @@ def _transition(db: Session, report_id: str, moderator: User, req: ModerationReq
         raise ApiError(409, "report_withdrawn", "The owner withdrew this report.")
     if req.status == r.moderation:
         raise ApiError(409, "no_change", f"The report is already {r.moderation}.")
+    if req.status == "VERIFIED":
+        if r.owner_id == moderator.id:
+            raise ApiError(403, "self_verification", "A moderator cannot verify their own report.")
+        if req.ai_verdict not in VERIFIED_VERDICTS:
+            raise ApiError(422, "verdict_required",
+                           "VERIFIED needs ai_verdict CONFIRMED_HALLUCINATION or VERIFIED_INFORMATION.")
     if req.status == "VERIFIED" and not (req.evidence or evidence_for(db, r.id)):
         raise ApiError(422, "evidence_required", "VERIFIED needs at least one https evidence link.")
     if req.ai_verdict == "CONFIRMED_HALLUCINATION" and req.status != "VERIFIED":
