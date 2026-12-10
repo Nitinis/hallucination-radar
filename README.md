@@ -2,7 +2,7 @@
 
 A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, made-up libraries). An assistant can search it, check a claim against it, and, with your approval, report a new mistake.
 
-**Status: early. Phase 2 of 8. Most parts are not built yet.**
+**Status: early. Phase 4 of 8 (MCP server, skill and client install guides, on branch `phase4-mcp`). Some parts are not built yet.**
 
 ## What is built
 
@@ -21,10 +21,10 @@ A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, mad
 
 | Client | Status |
 |---|---|
-| Claude Code | Planned |
-| OpenCode | Planned |
-| Kiro | Planned |
-| Cursor | UNTESTED (its docs are not yet verified) |
+| Claude Code | Configured per official docs, not yet tested end to end in that client. [Guide](skill/install/claude-code.md) |
+| OpenCode | Configured per official docs, not yet tested end to end in that client. [Guide](skill/install/opencode.md) |
+| Kiro | Configured per official docs, not yet tested end to end in that client. [Guide](skill/install/kiro.md) |
+| Cursor | UNTESTED (its docs are not yet verified). [Guide](skill/install/cursor.md) |
 
 Nothing is published to PyPI. The package name is undecided.
 
