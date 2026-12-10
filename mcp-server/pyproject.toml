@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools==75.8.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "halradar-mcp"
+version = "0.1.0"
+description = "Hallucination Radar MCP server (stdio). Local install only, not published."
+readme = "README.md"
+requires-python = ">=3.12"
+# Pinned exactly (owner rule). httpx2 is pulled in by mcp; it is pinned here because we import it.
+dependencies = [
+    "mcp==2.3.0",
+    "httpx2==2.18.1",
+    "halradar-redact==0.1.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[project.scripts]
+halradar-mcp = "halradar_mcp.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "../redactor/src", "../backend"]
+testpaths = ["tests"]
+markers = ["integration: starts a real local backend (skipped when it cannot start)"]
+

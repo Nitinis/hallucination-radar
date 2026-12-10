@@ -1,0 +1,25 @@
+"""Fixed tool error messages. They never hold the key or any submitted text."""
+from mcp.server.mcpserver.exceptions import ToolError
+
+NO_KEY = "HALRADAR_API_KEY is not set."
+DOWN = "Radar backend unreachable. No result."
+UNAUTH = "API key rejected. Check HALRADAR_API_KEY."
+NOT_ALLOWED = "Not allowed."
+NOT_FOUND = "Report not found, or not visible to you."
+CONFLICT = "Conflict. Try again."
+TOO_LARGE = "Request too large."
+BUSY = "Backend busy. Try again."
+BACKEND = "Backend error."
+NO_PREVIEW = "Preview not found or expired. Run preview_report again."
+HASH = "payload_hash does not match the preview."
+NEED_YES = "Submit needs the user's explicit yes (user_confirmed=true)."
+DECLINED = "The user did not confirm. Nothing was sent."
+NO_ELICIT = ("This client cannot ask the user to confirm, and HALRADAR_REQUIRE_ELICITATION=1. "
+             "Nothing was sent.")
+REDACT = "The claim could not be redacted safely. Nothing was sent."
+BAD_REGISTRY = "ecosystem and library name are not valid for a registry lookup."
+BAD_CLAIM = "claim must be 1 to 1024 bytes."
+
+
+def fail(message: str) -> ToolError:
+    return ToolError(message)
