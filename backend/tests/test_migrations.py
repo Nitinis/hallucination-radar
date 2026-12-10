@@ -133,8 +133,8 @@ def test_0002_to_0003_keys_scrub_and_downgrade(db_url):
 
     command.downgrade(cfg, "0002")
     with engine.connect() as c:
-        assert "dedup_key" not in {r[1] for r in c.execute(text("PRAGMA table_info(reports)"))} \
-            if db_url.startswith("sqlite") else True
+        from sqlalchemy import inspect as sa_inspect
+        assert "dedup_key" not in {col["name"] for col in sa_inspect(c).get_columns("reports")}  # any database
         assert c.execute(text("SELECT claim FROM reports WHERE id = 'gone'")).scalar() == "[withdrawn]"
     engine.dispose()
     command.upgrade(cfg, "head")
@@ -147,3 +147,47 @@ def test_full_chain_up_and_down_one_step_at_a_time(db_url):
     for rev in ("0002", "0001", "base"):
         command.downgrade(cfg, rev)
     command.upgrade(cfg, "head")
+
+
+def test_migrations_never_force_table_rebuild():
+    """recreate='always' rebuilds tables on PostgreSQL/YugabyteDB too (DROP TABLE fails on FKs).
+    Only the default 'auto' is allowed: it rebuilds on SQLite and uses plain ALTER elsewhere."""
+    from .conftest import BACKEND
+
+    versions = BACKEND.parent / "database" / "migrations" / "versions"
+    for path in versions.glob("*.py"):
+        assert "recreate=" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_migrations_do_not_import_app_code():
+    from .conftest import BACKEND
+
+    for path in (BACKEND.parent / "database" / "migrations" / "versions").glob("*.py"):
+        src = path.read_text(encoding="utf-8")
+        assert "from app" not in src and "import app" not in src, path.name
+
+
+def test_frozen_migration_helpers_match_app_rule_today():
+    """The migrations carry frozen copies of the dedup rule. If the app rule changes on purpose,
+    this fails: that is the reminder to add a NEW migration, not to edit the old ones."""
+    import importlib.util
+
+    from app.services import dedup
+
+    from .conftest import BACKEND
+
+    def load(name):
+        p = BACKEND.parent / "database" / "migrations" / "versions" / name
+        spec = importlib.util.spec_from_file_location(name[:4], p)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    m2 = load("0002_moderation_ai_verdict_dedup_consent.py")
+    m3 = load("0003_dedup_unique_withdrawal_scrub.py")
+    for lib, ver, claim in [("Requests", " 2.32 ", "Foo.bar() exists!"), (None, None, "ünï  cödé"), ("x", "1", "")]:
+        assert m2.fingerprint(lib, ver, claim) == dedup.fingerprint(lib, ver, claim)
+    fp = dedup.fingerprint("a", "1", "c")
+    for vis in ("public", "private"):
+        assert m3.dedup_key(fp, vis, "u1") == dedup.dedup_key(fp, vis, "u1")
+    assert m3.dedup_key(None, "public", "u1") is None

@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from fastapi import Depends, Request
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from .api.deps import get_db
@@ -36,8 +37,12 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         raise _unauthorized()
     now = utcnow()
     if row.last_used_at is None or now - as_utc(row.last_used_at) > _LAST_USED_EVERY:
-        row.last_used_at = now
-        db.commit()
+        # Best effort: a write conflict here (hot key, serialization failure) must not fail the request.
+        try:
+            row.last_used_at = now
+            db.commit()
+        except DBAPIError:
+            db.rollback()
     return user
 
 

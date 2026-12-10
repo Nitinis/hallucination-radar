@@ -8,9 +8,15 @@ from ..models import Report, ReportTransition, User, utcnow
 from ..schemas.reports import ModerationRequest
 from .dedup import dedup_key
 from .reports import add_evidence, evidence_for, not_found
+from .retry import run_write
 
 
 def transition(db: Session, report_id: str, moderator: User, req: ModerationRequest) -> Report:
+    """Run `_transition` and retry the whole transaction on a 40001/40P01 database error."""
+    return run_write(db, lambda: _transition(db, report_id, moderator, req))
+
+
+def _transition(db: Session, report_id: str, moderator: User, req: ModerationRequest) -> Report:
     """Moderator-only (checked by the route). Writes one report_transitions row.
 
     The state change is a compare-and-set UPDATE (WHERE moderation = <state we read>), so two
@@ -43,9 +49,11 @@ def transition(db: Session, report_id: str, moderator: User, req: ModerationRequ
     try:
         res = db.execute(update(Report).where(Report.id == r.id, Report.moderation == old,
                                               Report.withdrawn_at.is_(None)).values(**values))
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise ApiError(409, "duplicate_active", "Another active report already has the same claim.") from None
+        if "dedup_key" in str(exc.orig):
+            raise ApiError(409, "duplicate_active", "Another active report already has the same claim.") from None
+        raise ApiError(409, "conflict", "The change could not be stored.") from None
     if res.rowcount != 1:
         db.rollback()
         raise ApiError(409, "conflict", "The report changed while you were editing it. Reload and retry.")

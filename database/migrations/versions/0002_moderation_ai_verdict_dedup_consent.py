@@ -5,11 +5,20 @@ Revision ID: 0002
 Revises: 0001
 Create Date: 2026-12-09
 
-Portable: batch mode for SQLite, plain ALTER on PostgreSQL/YugabyteDB. Data is mapped:
+Portable: batch mode for SQLite (it recreates tables there, as SQLite needs), plain ALTER on
+PostgreSQL/YugabyteDB (batch 'auto' never rebuilds a table on those). Data is mapped:
 submitted->PENDING, under_review->POTENTIAL, confirmed->VERIFIED, rejected->REJECTED.
 Consent tokens are short-lived (10 min), so existing rows are deleted (they have no
 token hash and could never be redeemed).
+
+Online only: the data steps read rows, so `alembic upgrade --sql` (offline) is not supported.
+Downgrade drops ai_confidence, duplicate_count, fingerprint and consent_tokens.token_hash;
+that data is lost.
 """
+import hashlib
+import re
+import unicodedata
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -17,6 +26,17 @@ revision = '0002'
 down_revision = '0001'
 branch_labels = None
 depends_on = None
+
+# Frozen copy of app.services.dedup.fingerprint as of this migration. Do not pull in application modules
+# here: a later change to the rule must not change what this migration writes.
+_PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
+_SPACE = re.compile(r"\s+")
+
+
+def fingerprint(library, library_version, claim):
+    t = _SPACE.sub(" ", _PUNCT.sub(" ", unicodedata.normalize("NFKC", claim or "").casefold())).strip()
+    parts = ((library or "").strip().lower(), (library_version or "").strip().lower(), t)
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 OLD = ('submitted', 'under_review', 'confirmed', 'rejected')
 NEW = ('PENDING', 'POTENTIAL', 'VERIFIED', 'REJECTED')
@@ -37,7 +57,7 @@ def _map_states(table, columns, mapping):
 
 def upgrade() -> None:
     # 1. drop the old CHECKs, rename verdict, add the new columns
-    with op.batch_alter_table('reports', recreate='always') as b:
+    with op.batch_alter_table('reports') as b:
         b.drop_constraint(op.f('ck_reports_moderation'), type_='check')
         b.drop_constraint(op.f('ck_reports_verdict'), type_='check')
         b.drop_constraint(op.f('ck_reports_confirmed_needs_moderation'), type_='check')
@@ -46,7 +66,7 @@ def upgrade() -> None:
         b.add_column(sa.Column('ai_confidence', sa.Float(), nullable=True))
         b.add_column(sa.Column('fingerprint', sa.String(length=64), nullable=True))
         b.add_column(sa.Column('duplicate_count', sa.Integer(), server_default='0', nullable=False))
-    with op.batch_alter_table('report_transitions', recreate='always') as b:
+    with op.batch_alter_table('report_transitions') as b:
         b.drop_constraint(op.f('ck_report_transitions_from_state'), type_='check')
         b.drop_constraint(op.f('ck_report_transitions_to_state'), type_='check')
 
@@ -58,7 +78,7 @@ def upgrade() -> None:
     _backfill_fingerprints()
 
     # 3. new CHECKs, index, consent token hash
-    with op.batch_alter_table('reports', recreate='always') as b:
+    with op.batch_alter_table('reports') as b:
         b.create_check_constraint(op.f('ck_reports_moderation'), _in('moderation', NEW))
         b.create_check_constraint(op.f('ck_reports_verdict'), _in('ai_verdict', VERDICTS))
         b.create_check_constraint(
@@ -68,17 +88,15 @@ def upgrade() -> None:
             op.f('ck_reports_ai_confidence_range'),
             'ai_confidence IS NULL OR (ai_confidence >= 0 AND ai_confidence <= 1)')
         b.create_index('ix_reports_fingerprint', ['fingerprint'], unique=False)
-    with op.batch_alter_table('report_transitions', recreate='always') as b:
+    with op.batch_alter_table('report_transitions') as b:
         b.create_check_constraint(op.f('ck_report_transitions_from_state'), _in('from_state', NEW))
         b.create_check_constraint(op.f('ck_report_transitions_to_state'), _in('to_state', NEW))
-    with op.batch_alter_table('consent_tokens', recreate='always') as b:
+    with op.batch_alter_table('consent_tokens') as b:
         b.add_column(sa.Column('token_hash', sa.String(length=64), nullable=False))
         b.create_unique_constraint(op.f('uq_consent_tokens_token_hash'), ['token_hash'])
 
 
 def _backfill_fingerprints() -> None:
-    from app.services.dedup import fingerprint  # same rule the API uses
-
     t = sa.table('reports', sa.column('id', sa.String), sa.column('library', sa.String),
                  sa.column('library_version', sa.String), sa.column('claim', sa.Text),
                  sa.column('fingerprint', sa.String))
@@ -88,16 +106,16 @@ def _backfill_fingerprints() -> None:
 
 
 def downgrade() -> None:
-    with op.batch_alter_table('consent_tokens', recreate='always') as b:
+    with op.batch_alter_table('consent_tokens') as b:
         b.drop_constraint(op.f('uq_consent_tokens_token_hash'), type_='unique')
         b.drop_column('token_hash')
-    with op.batch_alter_table('reports', recreate='always') as b:
+    with op.batch_alter_table('reports') as b:
         b.drop_constraint(op.f('ck_reports_moderation'), type_='check')
         b.drop_constraint(op.f('ck_reports_verdict'), type_='check')
         b.drop_constraint(op.f('ck_reports_confirmed_needs_moderation'), type_='check')
         b.drop_constraint(op.f('ck_reports_ai_confidence_range'), type_='check')
         b.drop_index('ix_reports_fingerprint')
-    with op.batch_alter_table('report_transitions', recreate='always') as b:
+    with op.batch_alter_table('report_transitions') as b:
         b.drop_constraint(op.f('ck_report_transitions_from_state'), type_='check')
         b.drop_constraint(op.f('ck_report_transitions_to_state'), type_='check')
 
@@ -105,7 +123,7 @@ def downgrade() -> None:
     _map_states('reports', ['moderation'], mapping)
     _map_states('report_transitions', ['from_state', 'to_state'], mapping)
 
-    with op.batch_alter_table('reports', recreate='always') as b:
+    with op.batch_alter_table('reports') as b:
         b.drop_column('duplicate_count')
         b.drop_column('fingerprint')
         b.drop_column('ai_confidence')
@@ -116,6 +134,6 @@ def downgrade() -> None:
         b.create_check_constraint(
             op.f('ck_reports_confirmed_needs_moderation'),
             "verdict <> 'CONFIRMED_HALLUCINATION' OR moderation = 'confirmed'")
-    with op.batch_alter_table('report_transitions', recreate='always') as b:
+    with op.batch_alter_table('report_transitions') as b:
         b.create_check_constraint(op.f('ck_report_transitions_from_state'), _in('from_state', OLD))
         b.create_check_constraint(op.f('ck_report_transitions_to_state'), _in('to_state', OLD))

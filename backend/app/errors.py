@@ -56,5 +56,9 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def _unhandled(request: Request, exc: Exception):
         # Log the class and route only: no body, no headers, no message text.
+        from .services.retry import is_retryable  # late import: retry imports this module
+        if is_retryable(exc):  # backstop for a serialization failure outside run_write
+            log.warning("db conflict on %s %s", request.method, request.url.path)
+            return error_response(503, "busy", "The database is busy. Try again.", headers={"Retry-After": "1"})
         log.error("unhandled %s on %s %s", type(exc).__name__, request.method, request.url.path)
         return error_response(500, "internal_error", "Something went wrong.")

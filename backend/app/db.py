@@ -19,7 +19,7 @@ def normalize_url(url: str) -> str:
 
 def make_engine(url: str | None = None) -> Engine:
     url = normalize_url(url or get_database_url())
-    kwargs = {}
+    kwargs = {"hide_parameters": True}  # SQL errors must not carry report text (bound values)
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
     else:

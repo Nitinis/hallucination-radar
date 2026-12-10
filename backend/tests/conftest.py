@@ -105,14 +105,14 @@ def draft(**kw):
 
 
 @pytest.fixture
-def api(tmp_path):
+def api(migrated_url):
+    """API on a migrated database: SQLite always, YugabyteDB too when YUGABYTE_TEST_DATABASE_URL is set."""
     from fastapi.testclient import TestClient
 
     from app.config import Settings
     from app.main import create_app
 
-    url = f"sqlite:///{(tmp_path / 'api.db').as_posix()}"
-    command.upgrade(alembic_config(url), "head")
+    url = migrated_url
     app = create_app(Settings(database_url=url, preview_rate_per_min=1000, submit_rate_per_min=1000))
     with TestClient(app) as client:
         yield Api(client, url, app)

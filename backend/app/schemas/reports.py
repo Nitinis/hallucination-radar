@@ -3,6 +3,8 @@
 There is deliberately no transcript / conversation field: full chats are never accepted.
 """
 from datetime import datetime
+import ipaddress
+import unicodedata
 from typing import Literal, Optional
 from urllib.parse import urlparse
 
@@ -25,8 +27,20 @@ class Strict(BaseModel):
 
 
 def clean_text(v: str) -> str:
-    """Drop control characters except newline and tab (they can hide instructions)."""
-    return "".join(ch for ch in v if ch in "\n\t" or ord(ch) >= 32 and ord(ch) != 127)
+    """Drop control characters except newline and tab, and invisible format characters
+    (bidi overrides, zero-width marks; the joiner U+200D is kept for emoji). They can hide
+    instructions from a reviewer, and NUL is refused by PostgreSQL text columns.
+    """
+    out = []
+    for ch in v:
+        if ch in "\n\t":
+            out.append(ch)
+            continue
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Zl", "Zp") or (cat == "Cf" and ch != "\u200d"):
+            continue
+        out.append(ch)
+    return "".join(out)
 
 
 def _bytes_cap(v: str, cap: int) -> str:
@@ -35,17 +49,35 @@ def _bytes_cap(v: str, cap: int) -> str:
     return v
 
 
+def _private_host(host: str) -> bool:
+    h = host.lower().rstrip(".")
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False  # a normal DNS name
+    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+            or ip.is_unspecified or ip.is_multicast)
+
+
 def parse_https_url(v: str) -> str:
-    """https only, a host, no credentials in the URL."""
+    """https only, a real host, a valid port, no credentials, no whitespace/control/format
+    characters, and no loopback, private or link-local address (defence for any future fetcher)."""
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zs", "Zl", "Zp") for c in v):
+        raise ValueError("evidence URL must not contain spaces or control characters")
     try:
         u = urlparse(v)
         host, user, pw = u.hostname, u.username, u.password
+        u.port  # raises ValueError when out of range
     except ValueError:
         raise ValueError("not a valid URL") from None
     if u.scheme != "https" or not host:
         raise ValueError("evidence URL must start with https://")
     if user or pw:
         raise ValueError("evidence URL must not contain credentials")
+    if _private_host(host):
+        raise ValueError("evidence URL must not point to a local or private address")
     return v
 
 
@@ -112,7 +144,7 @@ class DraftReport(Strict):
 
 
 class SubmitReport(Strict):
-    consent_token: Optional[str] = Field(default=None, max_length=128)
+    consent_token: Optional[str] = Field(default=None, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
     payload: DraftReport
 
 
@@ -175,3 +207,11 @@ class ModerationRequest(Strict):
     reason: str = Field(min_length=1, max_length=1000)
     evidence: list[EvidenceIn] = Field(default_factory=list, max_length=MAX_EVIDENCE)
     ai_verdict: Optional[AiVerdict] = None  # moderator may set it; CONFIRMED only with VERIFIED
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, v: str) -> str:
+        v = clean_text(v).strip()
+        if not v:
+            raise ValueError("reason must not be empty")
+        return v

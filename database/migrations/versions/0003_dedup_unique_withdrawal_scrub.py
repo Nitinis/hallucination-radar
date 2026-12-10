@@ -9,8 +9,13 @@ partial index is needed. Existing duplicates (possible before this migration) ke
 on the oldest report only; the others get NULL.
 
 Withdrawn rows from 0002 kept their text. They are overwritten here, and their evidence
-rows are deleted. The downgrade cannot restore that text.
+rows are deleted. The downgrade cannot restore that text. meko_memory_id is kept so a future
+Meko sync can still delete the remote copy.
+
+Online only (the data steps read rows; no `--sql` offline mode).
 """
+import hashlib
+
 from alembic import op
 import sqlalchemy as sa
 
@@ -22,11 +27,17 @@ depends_on = None
 WITHDRAWN = "[withdrawn]"
 
 
-def upgrade() -> None:
-    with op.batch_alter_table('reports', recreate='always') as b:
-        b.add_column(sa.Column('dedup_key', sa.String(length=64), nullable=True))
+def dedup_key(fp, visibility, owner_id):
+    """Frozen copy of app.services.dedup.dedup_key as of this migration (no app imports)."""
+    if not fp:
+        return None
+    scope = "public" if visibility == "public" else f"private:{owner_id}"
+    return hashlib.sha256(f"{scope}\x1f{fp}".encode("utf-8")).hexdigest()
 
-    from app.services.dedup import dedup_key  # same rule the API uses
+
+def upgrade() -> None:
+    with op.batch_alter_table('reports') as b:
+        b.add_column(sa.Column('dedup_key', sa.String(length=64), nullable=True))
 
     t = sa.table('reports', *[sa.column(c, sa.String) for c in (
         'id', 'owner_id', 'visibility', 'moderation', 'fingerprint', 'dedup_key', 'claim', 'summary',
@@ -42,7 +53,7 @@ def upgrade() -> None:
             op.execute(sa.update(t).where(t.c.id == rid).values(
                 claim=WITHDRAWN, summary=WITHDRAWN, wrong_fact=None, correct_fact=None, library=None,
                 language=None, library_version=None, tool_name=None, model_name=None,
-                payload_hash=None, meko_memory_id=None, fingerprint=None, dedup_key=None))
+                payload_hash=None, fingerprint=None, dedup_key=None))  # meko_memory_id is kept on purpose
             continue
         key = None if mod == 'REJECTED' else dedup_key(fp, vis, owner)
         if key and key not in seen:
@@ -55,11 +66,11 @@ def upgrade() -> None:
         tr = sa.table('report_transitions', sa.column('report_id', sa.String), sa.column('reason', sa.Text))
         op.execute(sa.update(tr).where(tr.c.report_id.in_(wd)).values(reason=None))
 
-    with op.batch_alter_table('reports', recreate='always') as b:
+    with op.batch_alter_table('reports') as b:
         b.create_unique_constraint(op.f('uq_reports_dedup_key'), ['dedup_key'])
 
 
 def downgrade() -> None:
-    with op.batch_alter_table('reports', recreate='always') as b:
+    with op.batch_alter_table('reports') as b:
         b.drop_constraint(op.f('uq_reports_dedup_key'), type_='unique')
         b.drop_column('dedup_key')

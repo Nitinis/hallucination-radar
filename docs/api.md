@@ -22,7 +22,7 @@ One shape, no stack traces, SQL or submitted values:
 {"error": {"code": "not_found", "message": "Not found.", "details": []}}
 ```
 
-Codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict`/`no_change`/`report_withdrawn` 409, `payload_too_large` 413 (body cap 32 KB, `HALRADAR_MAX_BODY_BYTES`), `validation_error` 422 (`details` has loc/type/msg only), `rate_limited` 429 (with `Retry-After`), `internal_error` 500. Consent failures are 403: `consent_required`, `consent_invalid`, `consent_expired`, `consent_used`, `consent_mismatch`.
+Codes: `busy` 503 (the database asked for a retry, SQLSTATE 40001/40P01; the server already retried 3 times; send the request again), `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict`/`no_change`/`report_withdrawn` 409, `payload_too_large` 413 (body cap 32 KB, `HALRADAR_MAX_BODY_BYTES`), `validation_error` 422 (`details` has loc/type/msg only), `rate_limited` 429 (with `Retry-After`), `internal_error` 500. Consent failures are 403: `consent_required`, `consent_invalid`, `consent_expired`, `consent_used`, `consent_mismatch`.
 
 ## Endpoints
 
@@ -45,6 +45,8 @@ Codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict`/`no_chan
 1. `POST /v1/consent/preview` with `{"draft": {...}}`.
 2. Show `payload` to the user. Ask yes or no.
 3. `POST /v1/reports` with `{"consent_token": "...", "payload": <payload from step 1>}`.
+
+Text cleaning: in every text field, query filter and moderator reason, control characters (including NUL), line/paragraph separators and invisible format characters (bidi overrides, zero-width marks; the joiner U+200D is kept) are removed. Evidence URLs containing any of those, or spaces, are rejected. Evidence URLs must also have a valid port and must not point to localhost or to loopback, private, link-local, reserved or multicast addresses. Ids in paths must match `[A-Za-z0-9_-]` (max 64), else 422.
 
 Draft fields (unknown fields are rejected, so no transcript field exists): `claim` (1 KB), `summary` (4 KB, counted in bytes), `wrong_fact`, `correct_fact` (1 KB each), `library`, `language`, `library_version`, `tool_name`, `model_name`, `visibility` (`private` default, or `public`), `ai_verdict`, `ai_confidence` (0 to 1), `evidence` (up to 5 of `{url, kind, note}`; https only, no credentials in the URL).
 
@@ -75,17 +77,21 @@ The rule is enforced by the database: `reports.dedup_key` is UNIQUE. It holds a 
 
 ## Visibility
 
-Private reports are visible to the owner and moderators. Everyone else gets 404, the same as for a missing id. Public reports are visible to all signed-in users, labelled by `moderation_status` (a `PENDING` public report is an unverified community claim). Withdrawn reports return 404 to everyone (owner and moderators too), and never appear in lists or search.
+Private reports are visible to the owner and moderators. Everyone else gets 404, the same as for a missing id. **REJECTED reports are treated the same way**: only the owner and moderators can get them; they never appear in other users' lists or search. Public reports are visible to all signed-in users, labelled by `moderation_status` (a `PENDING` public report is an unverified community claim). Withdrawn reports return 404 to everyone (owner and moderators too), and never appear in lists or search.
 
 ## Withdrawal
 
 `DELETE /v1/reports/{id}` is **anonymisation in place**, not row deletion. It overwrites claim and summary with `[withdrawn]`, clears every other text field, the payload hash, fingerprint and dedup key, deletes the evidence rows, clears moderator reasons on the audit rows, and deletes the owner's consent tokens for that payload. The row stays with its id, owner, timestamps, moderation state, AI verdict and counters.
 
-This is **not a claim of complete erasure**. Old values can remain in database backups and replicas, in storage pages the database has not yet reclaimed (SQLite free pages, WAL; YugabyteDB compaction), and in any copy a reader already took while the report was visible. Nothing here deletes those. A hard delete of the row would not change that. If Meko is ever enabled, its copy must be deleted separately (not built).
+`meko_memory_id` is kept on purpose, so a later Meko sync can find and delete the remote copy (no Meko code exists yet). This is **not a claim of complete erasure**. Old values can remain in database backups and replicas, in storage pages the database has not yet reclaimed (SQLite free pages, WAL; YugabyteDB compaction), and in any copy a reader already took while the report was visible. Nothing here deletes those. A hard delete of the row would not change that. If Meko is ever enabled, its copy must be deleted separately (not built).
 
 ## API keys
 
 `GET /v1/keys` lists your keys (id, label, created, last used, revoked). `DELETE /v1/keys/{id}` revokes one; auth reads the database on every request, so the next request with that key gets 401. Another user's key id gives 404. Admin side: `python -m app.cli list-keys --handle X`, `revoke-key --key-id ID`, `revoke-key --handle X --all`. `issue-key` prints a key id (to revoke by) and the key once.
+
+## Database retries
+
+Write routes (submit, moderation, withdraw, key revoke, consent preview) run as one retryable transaction. SQLSTATE 40001 (serialization failure) and 40P01 (deadlock) roll back and retry up to 3 times with a short random pause, then answer 503 `busy`. A unique-key race on submit is retried once and ends as `duplicate: true`. Which code a given race produces on YugabyteDB depends on its isolation level: UNVERIFIED, no server was available. The `last_used_at` update on a key is best effort and never fails a request. Expired consent tokens (over 1 hour old) are deleted when a new preview is issued. Timestamps always carry a UTC offset.
 
 ## Rate limits
 

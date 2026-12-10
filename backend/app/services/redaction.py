@@ -70,7 +70,7 @@ def prepare(draft: DraftReport) -> Prepared:
     except ValidationError:
         raise ApiError(422, "redacted_payload_invalid",
                        "After redaction the payload is no longer valid (too long or bad URL).") from None
-    # A submit carries the already-redacted preview: 	ags counts its existing tags.
+    # A submit carries the already-redacted preview: the tag count below adds its existing tags.
     return Prepared(redacted, payload_hash(redacted), counts, sum(counts.values()) + tags)
 
 

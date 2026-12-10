@@ -4,11 +4,12 @@ import hmac
 import secrets
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
 from ..models import ConsentToken, User, as_utc, utcnow
+from .retry import run_write
 
 
 def _hash(token: str) -> str:
@@ -18,8 +19,14 @@ def _hash(token: str) -> str:
 def issue(db: Session, user: User, payload_hash: str, ttl_seconds: int):
     raw = "halc_" + secrets.token_urlsafe(32)
     expires = utcnow() + timedelta(seconds=ttl_seconds)
-    db.add(ConsentToken(user_id=user.id, token_hash=_hash(raw), payload_hash=payload_hash, expires_at=expires))
-    db.commit()
+
+    def attempt():
+        # Purge: tokens that expired over an hour ago can never be redeemed or audited usefully.
+        db.execute(delete(ConsentToken).where(ConsentToken.expires_at < utcnow() - timedelta(hours=1)))
+        db.add(ConsentToken(user_id=user.id, token_hash=_hash(raw), payload_hash=payload_hash, expires_at=expires))
+        db.commit()
+
+    run_write(db, attempt)
     return raw, expires
 
 

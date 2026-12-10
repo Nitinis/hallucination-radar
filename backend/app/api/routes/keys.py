@@ -1,13 +1,13 @@
 from datetime import datetime
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ...api.deps import get_db
 from ...auth import get_current_user
-from ...models import ApiKey, User
+from ...models import ApiKey, User, as_utc
 from ...services import keys
 
 router = APIRouter(prefix="/v1/keys", tags=["keys"])
@@ -23,8 +23,9 @@ class KeyOut(BaseModel):
 
 
 def _out(k: ApiKey) -> KeyOut:
-    return KeyOut(id=k.id, label=k.label, created_at=k.created_at, last_used_at=k.last_used_at,
-                  revoked_at=k.revoked_at)
+    return KeyOut(id=k.id, label=k.label, created_at=as_utc(k.created_at),
+                  last_used_at=as_utc(k.last_used_at) if k.last_used_at else None,
+                  revoked_at=as_utc(k.revoked_at) if k.revoked_at else None)
 
 
 @router.get("", response_model=list[KeyOut])
@@ -33,6 +34,6 @@ def list_my_keys(user: User = Depends(get_current_user), db: Session = Depends(g
 
 
 @router.delete("/{key_id}", response_model=KeyOut)
-def revoke_my_key(key_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def revoke_my_key(key_id: Annotated[str, Path(max_length=64, pattern=r"^[A-Za-z0-9_-]+$")], user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Revoke one of your own keys (including the one used for this call)."""
     return _out(keys.revoke(db, user, key_id))

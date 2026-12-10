@@ -1,15 +1,16 @@
 """Report create / read / list / withdraw. All visibility rules live here."""
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..errors import ApiError
-from ..models import ConsentToken, Report, ReportEvidence, ReportTransition, User, utcnow
+from ..models import ConsentToken, Report, ReportEvidence, ReportTransition, User, as_utc, utcnow
 from ..schemas.reports import (
     DraftReport, EvidenceOut, ReportOut, url_domain,
 )
 from . import consent
 from .dedup import dedup_key, fingerprint
+from .retry import run_write
 
 WITHDRAWN_TEXT = "[withdrawn]"
 
@@ -36,8 +37,8 @@ def to_out(db: Session, r: Report, viewer: User) -> ReportOut:
         library_version=r.library_version, tool_name=r.tool_name, model_name=r.model_name,
         evidence=[EvidenceOut(url=e.url, domain=e.domain, kind=e.kind, note=e.note) for e in evidence_for(db, r.id)],
         duplicate_count=r.duplicate_count, redaction_count=r.redaction_count,
-        is_mine=r.owner_id == viewer.id, created_at=r.created_at, updated_at=r.updated_at,
-        withdrawn_at=r.withdrawn_at,
+        is_mine=r.owner_id == viewer.id, created_at=as_utc(r.created_at), updated_at=as_utc(r.updated_at),
+        withdrawn_at=as_utc(r.withdrawn_at) if r.withdrawn_at else None,
     )
 
 
@@ -46,7 +47,7 @@ def _can_see(r: Report, viewer: User) -> bool:
         return False
     if r.owner_id == viewer.id or viewer.is_moderator:
         return True
-    return r.visibility == "public"
+    return r.visibility == "public" and r.moderation != "REJECTED"  # rejected: owner and moderators only
 
 
 def get_visible(db: Session, report_id: str, viewer: User) -> Report:
@@ -77,17 +78,19 @@ def submit(db: Session, user: User, raw_token: str | None, prepared) -> tuple[Re
 
     Concurrency: reports.dedup_key is UNIQUE. If two identical submits race past find_existing,
     the loser's INSERT fails; its transaction (token use included) is rolled back and run once
-    more, and now finds the winner's row, so it is reported as a duplicate.
+    more, and now finds the winner's row, so it is reported as a duplicate. A database
+    serialization failure (SQLSTATE 40001/40P01) retries the same way, up to 3 times, then 503.
     """
-    for attempt in (1, 2):
-        try:
-            consent.consume(db, user, raw_token, prepared.payload_hash)
-            report, duplicate = create_or_dedupe(db, user, prepared.draft, prepared.payload_hash, prepared.total)
-            db.commit()
-            return report, duplicate
-        except IntegrityError:
-            db.rollback()
-    raise ApiError(409, "conflict", "The report could not be stored. Try again.")
+    def attempt():
+        consent.consume(db, user, raw_token, prepared.payload_hash)
+        report, duplicate = create_or_dedupe(db, user, prepared.draft, prepared.payload_hash, prepared.total)
+        db.commit()
+        return report, duplicate
+
+    try:
+        return run_write(db, attempt, retry_integrity=True)
+    except IntegrityError:
+        raise ApiError(409, "conflict", "The report could not be stored. Try again.") from None
 
 
 def create_or_dedupe(db: Session, user: User, draft: DraftReport, payload_hash: str,
@@ -127,7 +130,8 @@ def search(db: Session, viewer: User, *, mine_only: bool = False, library=None, 
     if mine_only:
         cond.append(Report.owner_id == viewer.id)
     else:
-        cond.append(or_(Report.visibility == "public", Report.owner_id == viewer.id))
+        cond.append(or_(and_(Report.visibility == "public", Report.moderation != "REJECTED"),
+                        Report.owner_id == viewer.id))
     if library:
         cond.append(func.lower(Report.library) == library.lower())
     if language:
@@ -155,21 +159,29 @@ def withdraw(db: Session, report_id: str, user: User) -> Report:
     owner's matching consent tokens are cleared. The row stays with id, owner, timestamps,
     states and verdict so the audit trail keeps its shape. This is not proof of erasure:
     database backups, replicas, WAL/storage pages not yet reclaimed, and any copy a reader
-    already took are outside this code. See docs/api.md.
+    already took are outside this code. See docs/api.md. meko_memory_id is kept so a future Meko
+    sync can still find and delete the remote copy.
+
+    The row is overwritten and flushed first (it takes the row lock), then evidence is deleted,
+    so evidence a moderator adds at the same moment cannot survive on a withdrawn report.
     """
-    r = db.get(Report, report_id)
-    if r is None or r.owner_id != user.id:
-        raise not_found()
-    if r.withdrawn_at is None:
-        db.execute(delete(ReportEvidence).where(ReportEvidence.report_id == r.id))
-        db.execute(update(ReportTransition).where(ReportTransition.report_id == r.id).values(reason=None))
-        if r.payload_hash:
-            db.execute(delete(ConsentToken).where(ConsentToken.user_id == user.id,
-                                                  ConsentToken.payload_hash == r.payload_hash))
-        r.claim = r.summary = WITHDRAWN_TEXT
-        r.wrong_fact = r.correct_fact = r.library = r.language = r.library_version = None
-        r.tool_name = r.model_name = r.payload_hash = r.fingerprint = r.dedup_key = None
-        r.meko_memory_id = None
-        r.withdrawn_at = utcnow()
-        db.commit()
-    return r
+    def attempt():
+        r = db.get(Report, report_id)
+        if r is None or r.owner_id != user.id:
+            raise not_found()
+        if r.withdrawn_at is None:
+            r.claim = r.summary = WITHDRAWN_TEXT
+            r.wrong_fact = r.correct_fact = r.library = r.language = r.library_version = None
+            r.tool_name = r.model_name = r.fingerprint = r.dedup_key = None
+            old_hash, r.payload_hash = r.payload_hash, None
+            r.withdrawn_at = utcnow()
+            db.flush()
+            db.execute(delete(ReportEvidence).where(ReportEvidence.report_id == r.id))
+            db.execute(update(ReportTransition).where(ReportTransition.report_id == r.id).values(reason=None))
+            if old_hash:
+                db.execute(delete(ConsentToken).where(ConsentToken.user_id == user.id,
+                                                      ConsentToken.payload_hash == old_hash))
+            db.commit()
+        return r
+
+    return run_write(db, attempt)
