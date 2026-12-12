@@ -1,4 +1,4 @@
-# Hallucination Radar
+# Hallucination Radar 
 
 A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, made-up libraries). An assistant can search it, check a claim against it, and, with your approval, report a new mistake.
 
