@@ -49,7 +49,7 @@ jobs:
           python -m pip install -r mcp-server/requirements.lock.txt
           python -m pip install -r backend/requirements.lock.txt
       - name: Test MCP server (unit and protocol)
-        run: python -m pytest mcp-server/tests --ignore=mcp-server/tests/integration
+        run: python -m pytest tests --ignore=tests/integration
         working-directory: mcp-server
       - name: Test MCP server (real local backend, skipped with a reason if it cannot start)
         run: python -m pytest tests/integration -rs
