@@ -16,6 +16,7 @@ A shared memory of AI coding-assistant mistakes (wrong APIs, wrong versions, mad
 | Skill (SKILL.md) | Planned (Phase 5). Not built yet. | `skill/` |
 | Client adapters and install script | Planned (Phase 6). Not built yet. | `adapters/`, `skill/install/` |
 | Web frontend (React + Vite) | Planned (Phase 7). Not built yet. | `frontend/` |
+| Android / Kotlin spatial client | Built with PICO Spatial SDK 6.3.4; debug APK verified. See `android-pico/README.md`. | `android-pico/` |
 
 ## Client support
 
