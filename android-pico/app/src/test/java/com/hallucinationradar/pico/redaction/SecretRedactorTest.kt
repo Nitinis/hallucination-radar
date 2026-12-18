@@ -11,7 +11,7 @@ class SecretRedactorTest {
         val result = SecretRedactor.redact(
             ReportDraft(
                 claim = "Authorization: Bearer abcdefghijklmnopqrstuv",
-                wrongFact = "api_key=abcdefgh12345678",
+                wrongFact = "api_key=abcdefgh12345678", // gitleaks:allow
                 correctFact = null,
                 summary = "Use postgresql://reader:password123@db.example.org/radar",
             ),
