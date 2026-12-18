@@ -34,7 +34,7 @@ def test_default_is_pending_and_non_moderator_cannot_change(api):
 def test_transitions_write_audit_rows(api):
     a, m, rid = _setup(api)
     assert mod(api, m, rid, status="POTENTIAL", reason="looks plausible").json()["moderation_status"] == "POTENTIAL"
-    r = mod(api, m, rid, status="VERIFIED", reason="matches changelog", evidence=[EV])
+    r = mod(api, m, rid, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="matches changelog", evidence=[EV])
     assert r.status_code == 200
     body = r.json()
     assert body["moderation_status"] == "VERIFIED" and body["human_verified"] is True
@@ -52,9 +52,9 @@ def test_transitions_write_audit_rows(api):
 
 def test_verified_requires_https_evidence(api):
     a, m, rid = _setup(api)
-    r = mod(api, m, rid, status="VERIFIED", reason="trust me")
+    r = mod(api, m, rid, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="trust me")
     assert r.status_code == 422 and r.json()["error"]["code"] == "evidence_required"
-    r = mod(api, m, rid, status="VERIFIED", reason="x", evidence=[{"url": "http://insecure.org/x"}])
+    r = mod(api, m, rid, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="x", evidence=[{"url": "http://insecure.org/x"}])
     assert r.status_code == 422
     with api.session() as s:
         assert s.scalars(select(Report)).one().moderation == "PENDING"
@@ -62,7 +62,7 @@ def test_verified_requires_https_evidence(api):
     # evidence already on the report (from the submitter) also counts
     c = api.user("carol")
     rid2 = api.submit(c, draft(claim="other claim", visibility="public", evidence=[EV])).json()["report"]["id"]
-    assert mod(api, m, rid2, status="VERIFIED", reason="ok").status_code == 200
+    assert mod(api, m, rid2, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="ok").status_code == 200
 
 
 def test_reason_required_and_no_op_rejected(api):
@@ -114,7 +114,38 @@ def test_ai_fields_are_separate_in_response(api):
 def test_moderator_evidence_url_is_redacted_before_storing(api):
     a, m, rid = _setup(api)
     aws = "AK" + "IA" + "ABCDEFGHIJKLMNOP"
-    r = mod(api, m, rid, status="VERIFIED", reason="ok", evidence=[{"url": "https://docs.example.org/x?k=" + aws}])
+    r = mod(api, m, rid, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="ok", evidence=[{"url": "https://docs.example.org/x?k=" + aws}])
     assert r.status_code == 200 and aws not in r.text
     with api.session() as s:
         assert aws not in s.scalars(select(ReportEvidence)).one().url
+
+# ---- Phase 4: VERIFIED needs a verdict; a moderator cannot verify their own report ----
+
+def test_verified_needs_a_verdict_of_confirmed_or_verified_information(api):
+    a, m, rid = _setup(api)
+    for body in ({}, {"ai_verdict": "POTENTIAL_HALLUCINATION"}, {"ai_verdict": "INSUFFICIENT_EVIDENCE"}):
+        r = mod(api, m, rid, status="VERIFIED", reason="x", evidence=[EV], **body)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "verdict_required"
+    with api.session() as s:
+        assert s.scalars(select(Report)).one().moderation == "PENDING"
+        assert s.scalars(select(ReportTransition)).first() is None
+    for i, v in enumerate(("CONFIRMED_HALLUCINATION", "VERIFIED_INFORMATION")):
+        rid2 = rid if i == 0 else api.submit(a, draft(visibility="public", claim="another claim")).json()["report"]["id"]
+        r = mod(api, m, rid2, status="VERIFIED", reason="ok", evidence=[EV], ai_verdict=v)
+        assert r.status_code == 200 and r.json()["ai_verdict"] == v
+
+
+def test_moderator_cannot_verify_own_report(api):
+    m, m2 = api.user("mod", moderator=True), api.user("mod2", moderator=True)
+    rid = api.submit(m, draft(visibility="public")).json()["report"]["id"]
+    r = mod(api, m, rid, status="VERIFIED", reason="mine", evidence=[EV], ai_verdict="CONFIRMED_HALLUCINATION")
+    assert r.status_code == 403 and r.json()["error"]["code"] == "self_verification"
+    with api.session() as s:
+        assert s.scalars(select(Report)).one().moderation == "PENDING"
+        assert s.scalars(select(ReportTransition)).first() is None
+    # other moves on an own report are still allowed
+    assert mod(api, m, rid, status="REJECTED", reason="withdrawn by me").status_code == 200
+    assert mod(api, m, rid, status="PENDING", reason="reopen").status_code == 200
+    # another moderator can verify it
+    r = mod(api, m2, rid, status="VERIFIED", reason="checked", evidence=[EV], ai_verdict="CONFIRMED_HALLUCINATION")
+    assert r.status_code == 200 and r.json()["human_verified"] is True

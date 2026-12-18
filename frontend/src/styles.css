@@ -1,0 +1,23 @@
+body { font-family: system-ui, sans-serif; margin: 0; color: #1a1a1a; background: #fafafa; }
+.app { max-width: 56rem; margin: 0 auto; padding: 1rem; }
+nav a { margin-right: 1rem; }
+nav a[aria-current="page"] { font-weight: bold; }
+label { display: block; margin: 0.5rem 0; }
+label.inline { display: flex; gap: 0.5rem; align-items: center; }
+input, select, textarea { display: block; width: 100%; box-sizing: border-box; padding: 0.3rem; }
+input[type="checkbox"] { width: auto; }
+button { padding: 0.35rem 0.8rem; margin: 0.25rem 0; }
+button.link { background: none; border: 0; color: #0645ad; text-align: left; cursor: pointer; font: inherit; padding: 0; }
+.card { border: 1px solid #ccc; background: #fff; padding: 0.5rem 1rem; margin: 0.75rem 0; }
+.pair { display: flex; gap: 1rem; flex-wrap: wrap; }
+.block { flex: 1; min-width: 14rem; padding: 0.5rem; border: 1px solid #bbb; }
+.block.moderation { border-left: 4px solid #2a6; }
+.block.ai { border-left: 4px dashed #c80; background: #fffaf0; }
+.badge { padding: 0 0.4rem; border: 1px solid #888; }
+.m-VERIFIED { background: #cfc; }
+.m-REJECTED { background: #fcc; }
+.note, .meta { color: #555; font-size: 0.9rem; }
+.warn { color: #900; }
+.plain, pre.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+.preview { border: 2px solid #333; padding: 0.5rem 1rem; margin: 1rem 0; background: #fff; }
+fieldset { margin: 0.5rem 0; }

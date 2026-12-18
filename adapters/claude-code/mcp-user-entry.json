@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "hallucination-radar": {
+      "type": "stdio",
+      "command": "C:\\path\\to\\hallucination-radar\\.venv\\Scripts\\halradar-mcp.exe",
+      "args": [],
+      "env": {
+        "HALRADAR_API_URL": "http://127.0.0.1:8000",
+        "HALRADAR_API_KEY": "<YOUR_HALRADAR_API_KEY>"
+      }
+    }
+  }
+}

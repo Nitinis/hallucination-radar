@@ -22,7 +22,7 @@ One shape, no stack traces, SQL or submitted values:
 {"error": {"code": "not_found", "message": "Not found.", "details": []}}
 ```
 
-Codes: `busy` 503 (the database asked for a retry, SQLSTATE 40001/40P01; the server already retried 3 times; send the request again), `unauthorized` 401, `forbidden` 403, `not_found` 404, `conflict`/`no_change`/`report_withdrawn` 409, `payload_too_large` 413 (body cap 32 KB, `HALRADAR_MAX_BODY_BYTES`), `validation_error` 422 (`details` has loc/type/msg only), `rate_limited` 429 (with `Retry-After`), `internal_error` 500. Consent failures are 403: `consent_required`, `consent_invalid`, `consent_expired`, `consent_used`, `consent_mismatch`.
+Codes: `busy` 503 (the database asked for a retry, SQLSTATE 40001/40P01; the server already retried 3 times; send the request again), `unauthorized` 401, `forbidden` 403 (also `self_verification`), `not_found` 404, `conflict`/`no_change`/`report_withdrawn`/`duplicate_active` 409, `payload_too_large` 413 (body cap 32 KB, `HALRADAR_MAX_BODY_BYTES`), `validation_error` 422 (`details` has loc/type/msg only; also `verdict_required`, `evidence_required`, `invalid_ai_verdict`, `invalid_evidence_url`, `redaction_failed`, `redacted_payload_invalid`), `rate_limited` 429 (with `Retry-After`), `internal_error` 500. Consent failures are 403: `consent_required`, `consent_invalid`, `consent_expired`, `consent_used`, `consent_mismatch`.
 
 ## Endpoints
 
@@ -63,7 +63,7 @@ Every free-text field, including evidence URLs and notes, goes through `halradar
 
 ## Moderation
 
-`POST /v1/reports/{id}/moderation` with `{"status", "reason" (1 to 1000 chars), "evidence": [...], "ai_verdict": optional}`. Any state can move to any other different state. `VERIFIED` needs at least one https evidence link (already on the report or sent in this call). Each change writes a `report_transitions` row with actor and reason (reason is redacted). Non-moderators get 403. Withdrawn reports return 409.
+`POST /v1/reports/{id}/moderation` with `{"status", "reason" (1 to 1000 chars), "evidence": [...], "ai_verdict": optional}`. Any state can move to any other different state. `VERIFIED` needs at least one https evidence link (already on the report or sent in this call). `VERIFIED` also needs the moderator to send `ai_verdict` `CONFIRMED_HALLUCINATION` or `VERIFIED_INFORMATION` (else 422 `verdict_required`), and a moderator cannot verify a report they own (403 `self_verification`; other moves on their own report are allowed). Each change writes a `report_transitions` row with actor and reason (reason is redacted). Non-moderators get 403. Withdrawn reports return 409.
 
 ## Deduplication
 
@@ -99,4 +99,8 @@ Write routes (submit, moderation, withdraw, key revoke, consent preview) run as 
 
 ## Not built yet
 
-Meko search, the MCP server, the frontend, anonymous reads.
+Meko search, anonymous reads.
+
+## CORS (for the browser frontend)
+
+Off by default. Set `HALRADAR_CORS_ORIGINS` to a comma list of exact origins (for example `http://localhost:5173`) to let that page call the API from a browser. `*` is refused at startup. Methods GET, POST, DELETE; headers Authorization and Content-Type; no cookies; `Retry-After` is exposed. CORS does not change who may read what: every `/v1` route still needs a key.

@@ -275,7 +275,7 @@ def test_evidence_url_with_control_or_space_is_rejected(api, url):
 def test_moderator_reason_and_evidence_are_cleaned(api):
     a, m = api.user("alice"), api.user("mod", moderator=True)
     rid = api.submit(a, draft(visibility="public")).json()["report"]["id"]
-    r = mod(api, m, rid, status="VERIFIED", reason="ok" + NUL + "\x07\u202e!", evidence=[
+    r = mod(api, m, rid, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="ok" + NUL + "\x07\u202e!", evidence=[
         {"url": EV["url"], "note": "n" + NUL}])
     assert r.status_code == 200
     with api.session() as s:
@@ -286,7 +286,7 @@ def test_moderator_reason_and_evidence_are_cleaned(api):
 def test_moderator_url_with_nul_and_reason_only_controls_rejected(api):
     a, m = api.user("alice"), api.user("mod", moderator=True)
     rid = api.submit(a, draft(visibility="public")).json()["report"]["id"]
-    assert mod(api, m, rid, status="VERIFIED", reason="x", evidence=[{"url": "https://x.org/a" + NUL}]).status_code == 422
+    assert mod(api, m, rid, status="VERIFIED", ai_verdict="VERIFIED_INFORMATION", reason="x", evidence=[{"url": "https://x.org/a" + NUL}]).status_code == 422
     assert mod(api, m, rid, status="POTENTIAL", reason=NUL + "\x07").status_code == 422
     with api.session() as s:
         assert s.scalars(select(ReportTransition)).first() is None
